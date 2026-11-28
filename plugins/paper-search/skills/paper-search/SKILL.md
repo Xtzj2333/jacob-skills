@@ -47,9 +47,10 @@ which), why it matters for the question. Rank on relevance and importance in the
 
 All commands run via:
 ```bash
-uv run --directory /Users/jacobzhang/paper-search-mcp paper-search <command> [args]
+uv run --directory ~/paper-search-mcp paper-search <command> [args]
 ```
-(Replace the path with your clone of the repository.)
+(`~/paper-search-mcp` is a clone of github.com/openags/paper-search-mcp; use the path of yours. None: the APIs above
+are enough, or ask the user before cloning it.)
 
 ```bash
 paper-search search "<query>" -n <max_per_source> -s <sources> -y <year>   # -s arxiv,semantic,crossref,openalex,europepmc,pubmed
