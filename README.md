@@ -16,6 +16,9 @@ A Claude plugin marketplace bundling Jacob's research and manuscript-revision wo
 |---|---|
 | `research-27` | Citation-rich literature-review brief generator. Triggers on "research 27" / `/research-27` only — never on the bare word "research". Includes verify-and-loop verification (fetch sources, run citation-checker, source-tier audit, gap detection). |
 | `citation-deepening` | For manuscript citations, pulls verbatim source quotes and surfaces metadata errors as TODOs. |
+| `literature-review` | Whole literature reviews and reading guides on your own project: search tracks, downloading and reading the actual papers, page-cited synthesis, a separate verification pass, plus scripts that identity-check PDFs and quotes. Entry point of the literature bundle (with `paper-search`, `paper-retrieval`). |
+| `paper-retrieval` | Gets a named paper or a batch: open access by API (no email sent), then **your own** university library in your signed-in Chrome (see `references/libraries.md`: the worked examples are Berkeley's). |
+| `paper-search` | Finds and verifies papers across OpenAlex, Semantic Scholar, CrossRef, PubMed and Europe PMC. |
 | `source-quality-check` | Rates each cited reference on venue tier, peer-review status, recency-sensitivity, and author credibility. |
 | `commented-edit-roundtrip` | Round-trip editing via Word margin comments. Two modes: perpetual inbox (single .docx the user keeps commenting in forever) and one-shot rewrite (Claude returns the rewrite plus a comments-on-original audit copy). |
 | `revision-queue` | Multi-round revision state machine: two coordinated files (open todos + append-only changelog). Pairs with `commented-edit-roundtrip`. |
@@ -33,6 +36,9 @@ A Claude plugin marketplace bundling Jacob's research and manuscript-revision wo
 /plugin marketplace add Xtzj2333/jacob-skills
 /plugin install research-27@jacob-skills
 /plugin install citation-deepening@jacob-skills
+/plugin install literature-review@jacob-skills
+/plugin install paper-retrieval@jacob-skills
+/plugin install paper-search@jacob-skills
 /plugin install source-quality-check@jacob-skills
 /plugin install commented-edit-roundtrip@jacob-skills
 /plugin install revision-queue@jacob-skills

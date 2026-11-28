@@ -73,7 +73,7 @@ For each cite in scope, try in this order:
 | **PMC-deposited (NIH-funded)** | Don't send scripts to PMC: it answers them with a reCAPTCHA page (HTTP 200, HTML), and repeated hits block the user's browser for hours. Europe PMC `https://www.ebi.ac.uk/europepmc/webservices/rest/<PMCID>/fullTextXML` gives the text for the open-access subset (cite sections, not pages); otherwise the library route |
 | **Author preprint** | WebSearch the author's name + paper title; many psych authors host preprints on personal academic sites (`erinwestgate.com`, etc.) |
 | **SSRN preprint** | Often returns HTML, not PDF; usually not worth the time |
-| **Wiley / Elsevier / Springer / Nature / APA / SAGE / T&F** | Paywalled to scripts. If the user has institutional access signed in (e.g. the Berkeley library in Chrome), get it through the `paper-retrieval` skill's library route, one paper at a time. Otherwise mark ABSTRACT-ONLY and use the abstract page metadata. |
+| **Wiley / Elsevier / Springer / Nature / APA / SAGE / T&F** | Paywalled to scripts. If the user has institutional access signed in (their own university library, signed in in Chrome; see `paper-retrieval/references/libraries.md`), get it through the `paper-retrieval` skill's library route, one paper at a time. Otherwise mark ABSTRACT-ONLY and use the abstract page metadata. |
 
 After each download, verify with `file pdfs/refNN_*.pdf` and check that the title and first author are near the top of page 1 (a paper that *cites* the target, a supplement, or a repository cover sheet can pass a looser check). If it returns "HTML document text" instead of "PDF document," the download failed — delete it and try the next route, or label the cite ABSTRACT-ONLY.
 

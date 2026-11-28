@@ -1,5 +1,66 @@
 # Changelog
 
+## 2026-11-27 — Literature bundle: `literature-review` (new), `paper-retrieval` and `paper-search` rewritten, `citation-deepening` updated
+
+**TL;DR:**
+
+```
+claude plugin marketplace update jacob-skills
+claude plugin install literature-review@jacob-skills
+claude plugin install paper-retrieval@jacob-skills
+claude plugin install paper-search@jacob-skills
+claude plugin update citation-deepening@jacob-skills
+```
+
+(`update` instead of `install` for any you already have.) Then start a new session.
+
+### Note for Tony's Claude Code and Codex: use Tony's library, not Jacob's
+
+These skills download paywalled papers through **the user's own** university library, signed in in their Chrome.
+Every worked example in them is Jacob's: **UC Berkeley** (LibKey library 83, proxy `libproxy.berkeley.edu`, CalNet
+sign-in). Tony is presumably at **Northwestern**, so his sessions use Northwestern's library and never Berkeley's.
+`paper-retrieval/references/libraries.md` has a Northwestern row:
+
+- LibKey library **72**
+- proxy **`turing.library.northwestern.edu`** (hyphenated hosts such as `doi-org.turing.library.northwestern.edu`, or
+  the `https://turing.library.northwestern.edu/login?url=` prefix), NetID sign-in
+
+The values were checked on 27 Nov 2026 against LibKey's library list and the proxy's own EZproxy reply, but no real
+download has been made with them yet. Confirm the institution with Tony once, check the first paper, and then save
+it in his memory or CLAUDE.md (e.g. "My library: Northwestern, LibKey 72, proxy turing.library.northwestern.edu") so
+later sessions don't ask. `paper-retrieval/references/berkeley-notes.md` is Berkeley's experience only: which
+journals it doesn't license, and APA journals going through ProQuest. Northwestern starts its own notes file.
+
+Codex: if Codex installed these plugins from this marketplace, update them there and it reads the same files. If
+it reads skills from `~/.agents/skills`, copy the three skill folders there.
+
+### What they do
+
+- **`literature-review`** is the entry point for a whole literature review or reading guide on the user's own
+  project: "is there literature on my idea", "actually download the papers and read them", "double-check the review
+  against the raw papers". It covers four shapes of work (reading guide, full-text review, paper-by-paper
+  double-check, integrating reviews), the agent briefs that worked, and nine scripts. The scripts file each PDF and
+  check it's the right paper, check references against CrossRef, list every citation site, and check that quotes
+  appear verbatim.
+- **`paper-retrieval`** gets one paper or a batch. It tries open access by API first (OpenAlex, Semantic Scholar;
+  no email is sent anywhere), then the library in your signed-in Chrome. Saves are real-click and verified on disk,
+  and every PDF gets an identity check.
+- **`paper-search`** finds and verifies papers, with fallbacks when Scholar Gateway is down.
+- **`citation-deepening`** now gets Wiley, Elsevier, APA and other paywalled papers through the library instead of
+  marking them abstract-only, and finds every place a numbered reference is cited (ranges and lists included).
+
+### Ground rules the skills enforce
+
+It never types a password or approves Duo; a sign-in page is handed to you. Chrome browses as you, so it stops using
+a publisher at the first bot check and fetches one paper at a time, ≥ 20 s apart (Elsevier ≥ 120 s, last). No
+email address goes to Unpaywall, CrossRef or anyone else.
+
+### Needs on your Mac
+
+Python 3; `pdftotext`, `pdfinfo` and `pdftoppm` (`brew install poppler`); `tesseract` only for scanned PDFs;
+Claude-in-Chrome for library downloads. Optional: the `paper-search` command-line tool, from a clone of
+github.com/openags/paper-search-mcp at `~/paper-search-mcp`.
+
 ## 2026-11-17 — `claude-env-sync` 0.8.2: Cowork skills are found again after Desktop moved them
 
 **TL;DR:** `claude plugin update claude-env-sync@jacob-skills`. Only matters if you use Cowork (Claude Desktop) skills; nothing to redo otherwise.
