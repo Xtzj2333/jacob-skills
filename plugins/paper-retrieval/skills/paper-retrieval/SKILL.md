@@ -12,9 +12,9 @@ legitimate institutional access: an anonymous HTTP failure is not evidence that 
 script's "saved" is not evidence that a file exists. "Downloaded", "readable online" and "read" are separate states;
 record which one each paper is in.
 
-**Access:** UC Berkeley Library entitlements verified Nov 2026 (the CalNet session must still be checked each run).
-UChicago access closed 2026-07-26: never use its old proxy or ILL. Other users: swap in your own LibKey library id and
-proxy host.
+**Whose library:** the user's own. These skills are shared, and their library values (LibKey 83,
+`libproxy.berkeley.edu`, CalNet) are the author's, UC Berkeley's. Before any library step, find the user's institution
+and take its row from `references/libraries.md` (Berkeley, Northwestern, and how to look up any other).
 
 ## Quick reference
 
@@ -44,8 +44,9 @@ the target also contains its title words; don't file it.
 ```bash
 curl -s "https://api.openalex.org/works/doi:<DOI>?select=open_access,best_oa_location,locations,ids"
 curl -s "https://api.semanticscholar.org/graph/v1/paper/DOI:<DOI>?fields=openAccessPdf"
-uv run --directory /Users/jacobzhang/paper-search-mcp paper-search search "<title>" -n 3 -s arxiv,semantic,crossref,openalex,europepmc,biorxiv
+uv run --directory ~/paper-search-mcp paper-search search "<title>" -n 3 -s arxiv,semantic,crossref,openalex,europepmc,biorxiv
 ```
+(The last line needs the `paper-search` CLI, a clone of github.com/openags/paper-search-mcp; skip it if there is none.)
 Never send the user's email or name to any service (no Unpaywall `email=`, no CrossRef `mailto=`); OpenAlex carries
 Unpaywall's open-access data without one. Don't stop on "closed": continue to author sites and repositories. An OA
 licence doesn't mean a script can pass the publisher's bot protection (Wiley OA → Cloudflare 403).
@@ -80,11 +81,11 @@ section holds the rules that decide *whether* and *how carefully*.
   human", any CAPTCHA or Cloudflare challenge frame, an "access denied" page, or a blank page means a challenge has
   fired: stop using that site for the session, record `bot_check`, tell the user, and never interact with or retry
   around it. A page about excessive downloads or suspended access: stop all library work.
-- **Sign-in is the user's.** Entitlements were verified in Nov 2026 (UC Berkeley: LibKey library 83, proxy host
-  `libproxy.berkeley.edu`); the CalNet session itself must be checked each run. One click on the proxy's "UC Berkeley
-  CalNet Login" button may pass through on a live session; a password form or Duo prompt means it expired. Never type
+- **Sign-in is the user's.** The library session must be checked each run. One click on the proxy's single-sign-on
+  button (Berkeley: "UC Berkeley CalNet Login") may pass through on a live session; a password form or an MFA prompt
+  (Duo) means it expired. Never type
   credentials, approve MFA, create accounts or accept terms. Tell the user in chat, add a desktop notification
-  (`agent-notifications`) if they may be away (an unattended or scheduled run uses the channel the user set up for
+  (`agent-notifications`, if installed) if they may be away (an unattended or scheduled run uses the channel the user set up for
   blocking asks), and carry on with open-access work meanwhile. Extension site-permission prompts and Chrome's "allow
   multiple downloads" question are the user's clicks too.
 - **Saves are verified, never assumed.** Chrome saves only the first *script-triggered* download per tab; later ones
@@ -98,12 +99,14 @@ section holds the rules that decide *whether* and *how carefully*.
   turn each save into a focus-stealing dialog; the procedure has the read-only check) — if it is, ask the user.
 - **Delegating.** One downloader agent at a time, with the user's library authorization in its *launch prompt* (an
   authorization sent later by message was refused). Search and reading agents never touch the browser.
-- **Not entitled / known quirks:** `references/berkeley-notes.md` (journals Berkeley doesn't license, as found).
+- **Not entitled / known quirks:** per library, as found: `references/berkeley-notes.md` for Berkeley. Its routes
+  (e.g. APA journals through ProQuest) are Berkeley findings; another library starts its own notes file.
 
 ## Reading without downloading
 
-When the user needs the content, not a file: open `https://journals-sagepub-com.libproxy.berkeley.edu/doi/full/<doi>`
-(or the matching proxied host) and read with `get_page_text` (up to ~50,000 characters; for the rest, remove the
+When the user needs the content, not a file: open the proxied article page (Berkeley:
+`https://journals-sagepub-com.libproxy.berkeley.edu/doi/full/<doi>`; any EZproxy:
+`https://<proxy host>/login?url=https://journals.sagepub.com/doi/full/<doi>`) and read with `get_page_text` (up to ~50,000 characters; for the rest, remove the
 sections already read from the DOM with `javascript_tool`, then call it again). `javascript_tool` returns only ~1,000
 characters and blocks output containing `=` or query strings: use it for short sanitized extracts, or write long text
 into the page body and read it with `get_page_text`. Saving a PDF is a download and needs the user's yes when they only
@@ -152,8 +155,10 @@ publisher's file host (SAGE → figshare).
   `literature-review` skill's `scripts/add_dois.py --root <folder> --flat <DOI …>` (metadata from CrossRef, no
   hand-written list), then `acquire.py oa` and `acquire.py add`: the PDFs land in the folder the user named as
   `Author et al. (Year) - Title.pdf`, with `fulltext/<KEY>.txt` and `records/` beside them, identity-checked.
-- A project with its own reference folder: follow it (e.g. the Bottom-Up Wellbeing project uses
-  `references_deepening (claude)/pdfs/refNN_FirstauthorYYYY_Venue.pdf`).
+  Find the scripts with `find ~/.claude/skills ~/.claude/plugins/cache -path '*literature-review/scripts/acquire.py' 2>/dev/null`
+  (several: the newest). Not installed: name the files by hand as below, confirm each landed (`ls -l` on the
+  expected name, never a "saved" message) and check identity yourself (title, first author, year on page 1).
+- A project with its own reference folder and naming (e.g. `refs/pdfs/refNN_FirstauthorYYYY_Venue.pdf`): follow it.
 - Otherwise `Author et al. (Year) - Title.pdf` with the `.txt` beside it.
 - Extracted text: `pdftotext` default reading order. The generic `pdf` skill's `-layout` suggestion is for
   layout-faithful output, not for reading or quoting. Publisher stamps ("Downloaded by … at …", APA's copyright
@@ -170,5 +175,6 @@ publisher's file host (SAGE → figshare).
 | Calling a paper unavailable because curl failed | try the signed-in library route first |
 | `pdftotext -layout` | default reading order |
 | Filing by title-word overlap alone | title near the top of page 1 + first author + year/DOI |
-| Typing into a CalNet form "just once" | never; hand the sign-in to the user |
+| Typing into a library sign-in form (CalNet, NetID) "just once" | never; hand the sign-in to the user |
+| Using Berkeley's LibKey 83 or `libproxy.berkeley.edu` for a user elsewhere | the user's own row in `references/libraries.md` |
 | Telling a helper about library access after launch | put the authorization in its launch prompt |

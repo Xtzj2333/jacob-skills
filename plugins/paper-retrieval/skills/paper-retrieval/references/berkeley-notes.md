@@ -1,6 +1,7 @@
 # UC Berkeley Library: what was found in practice (Oct–Nov 2026)
 
-Dated observations from real download runs. Re-check before relying on them; entitlements change every year.
+Dated observations from real download runs. **Berkeley only**: another library's licences and routes differ (see
+`libraries.md`). Re-check before relying on them; entitlements change every year.
 
 ## Not entitled (record as `not_entitled`, not as failures)
 

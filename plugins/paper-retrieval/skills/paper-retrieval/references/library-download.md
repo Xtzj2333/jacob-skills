@@ -9,13 +9,14 @@ paste it into the launch prompt of **one** downloader agent (fill the `<<…>>`)
 # Brief: download paywalled papers through the user's Chrome and library
 
 The user (<<name, institution>>) asked for these papers to be downloaded ("<<their words>>"), and <<said to work in
-the Chrome window "<<name>>", where they are signed in to the <<library>>>>. **This launch prompt is their
+the Chrome window "<<window name>>", where they are signed in to the <<library>>>>. **This launch prompt is their
 authorization to use the library for these papers.** Your job is downloading only. Quality and the user's browser
 identity matter more than speed. Open-access copies were already fetched by script; you do the rest.
 
 ROOT = `<<the review folder>>` · SCRIPTS = `<<literature-review skill>>/scripts` · RUN = `<<4 random letters, new for
-this run, e.g. kqvz>>` · LIBKEY = `<<LibKey library id; Berkeley = 83>>` · PROXY = `<<proxy host; Berkeley =
-libproxy.berkeley.edu>>`
+this run, e.g. kqvz>>` · LIBKEY and PROXY = `<<the USER's library, from paper-retrieval/references/libraries.md
+(Berkeley 83 + libproxy.berkeley.edu; Northwestern 72 + turing.library.northwestern.edu). Never another
+institution's.>>`
 
 ## Inputs and records
 
@@ -93,7 +94,9 @@ JSON.stringify({status:r.status, size:b.byteLength, head, button: !!window.__pdf
 1. **LibKey** `https://libkey.io/libraries/LIBKEY/<DOI>` — first for every publisher except Elsevier. Wait ~3 s. Go to
    its "Download PDF" link from inside the page (it is `target=_blank`: don't click it):
    `const a=[...document.querySelectorAll('a')].find(e=>/download pdf/i.test(e.textContent)); if(a){setTimeout(()=>{location.href=a.href},100)}; JSON.stringify({found:!!a})`.
-   `tabs_context_mcp` to see where the tab went, then check for a challenge:
+   `tabs_context_mcp` to see where the tab went, then check for a challenge. The landings below are what Berkeley's
+   LibKey produced; another library's may hand off elsewhere (PsycNET, EBSCO, the publisher): treat an unfamiliar
+   landing like a publisher article page (route 2, "find the PDF URL"), and note what worked in its notes file.
    - **ProQuest** (`proquest.com/docview/<id>/fulltextPDF` — the route for APA journals: JPSP, Emotion, JEP, Psych
      Review/Bulletin, American Psychologist; PsycNET itself hangs through the proxy). Wait 3–4 s, then:
      `const fr=[...document.querySelectorAll('iframe')].find(e=>(e.src||'').includes('viewer.html')); if(fr){const f=new URL(fr.src).searchParams.get('file'); setTimeout(()=>{location.href=new URL(f,location.href).href},100)}; JSON.stringify({viewer:!!fr})`.
@@ -105,7 +108,8 @@ JSON.stringify({status:r.status, size:b.byteLength, head, button: !!window.__pdf
    - **EBSCO viewer**: its Download button opens a dialog with a second Download button; use it only if it yields a
      fetchable PDF URL, else log `failed` "EBSCO viewer".
    - "Article Link" only, or "no access": try route 2 once; no full text there → `not_entitled`.
-2. **Proxied DOI** `https://doi-org.PROXY/<DOI>` — **first for Elsevier** (LibKey sometimes hands off to the
+2. **Proxied DOI** `https://doi-org.PROXY/<DOI>` (or `https://PROXY/login?url=https://doi.org/<DOI>`, which any
+   EZproxy accepts) — **first for Elsevier** (LibKey sometimes hands off to the
    non-proxied sciencedirect.com, which hit Cloudflare). Wait ~3 s; the host must end in PROXY. Landed on a bare
    publisher host (`www.sciencedirect.com`, `http://link.springer.com.libproxy…` with dots)? Rewrite to the hyphenated
    proxy host — `https://www-sciencedirect-com.PROXY/…`, `https://link-springer-com.PROXY/…` — once; if that fails,
