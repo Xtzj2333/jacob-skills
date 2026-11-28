@@ -1,134 +1,174 @@
 ---
 name: paper-retrieval
-description: Use when the user asks to find or download the PDF of a specific named academic paper by title, author, or DOI. Triggers on "download paper X", "find/get the PDF of Y", "fetch this paper", "get the full text of Z", or upgrading an ABSTRACT-ONLY reference to FULL-PDF. Skip for general literature exploration (use paper-search MCP directly), for citation-metadata verification (use citation-checker), or for citation-rich research briefs (use research-27).
+description: Use when the user asks to find or download the PDF of a specific named academic paper by title, author, or DOI, or to download a batch of papers for a review. Triggers on "download paper X", "find/get the PDF of Y", "fetch this paper", "get the full text of Z", "use my library access", "read this paywalled paper", or upgrading an ABSTRACT-ONLY reference to FULL-PDF. Skip for general literature exploration (paper-search), citation-metadata verification (citation-checker), planning a whole literature review (literature-review), or citation-rich research briefs (research-27).
 ---
 
 # Paper Retrieval
 
 ## Overview
 
-Acquire and validate the actual paper while minimizing disruption to the user's work. Reuse legitimate institutional access; an anonymous HTTP failure is not evidence that the library lacks access.
+Get the actual paper, prove it is the right one, and leave the user's browser and screen as you found them. Reuse
+legitimate institutional access: an anonymous HTTP failure is not evidence that the library lacks access, and a
+script's "saved" is not evidence that a file exists. "Downloaded", "readable online" and "read" are separate states;
+record which one each paper is in.
 
-**Verified 2026-11-01:** Berkeley access is active. UC Library Search → Download PDF → the existing CalNet-authenticated Chrome session retrieved Mallett (2004) and Scannell & Gifford (2017). UChicago access closed 2026-07-26; never use its old proxy or ILL. See `~/Claude/UChicago account backup/WHERE-THINGS-ARE.md` for archived material.
+**Access:** UC Berkeley Library entitlements verified Nov 2026 (the CalNet session must still be checked each run).
+UChicago access closed 2026-07-26: never use its old proxy or ILL. Other users: swap in your own LibKey library id and
+proxy host.
 
-## Batch acquisition through Berkeley (verified 2026-11-14, ~100 papers in one session)
+## Quick reference
 
-- **One URL per DOI:** `https://libkey.io/libraries/83/<DOI>` (library 83 = Berkeley) shows a "Download PDF" link that resolves through the proxy to the right host. These were observed: Elsevier → a signed `pdf.sciencedirectassets.com` PDF; APA journals → ProQuest (PsycNET itself hung at "Loading…" through the proxy); OUP → a silverchair PDF; AOM and Organization Science → an EBSCO viewer (its Download button opens a dialog with a second Download button). SAGE, T&F, Wiley and Springer PDFs can also be fetched in-page, same-origin, from a proxied article page (`/doi/pdf/<doi>?download=true`, `/doi/pdfdirect/<doi>`, `/content/pdf/<doi>.pdf`).
-- **The trap:** Chrome lets a tab save only the first *script-triggered* download per host. Later `a.click()` saves on blob URLs fail **silently**: the script reports success, but nothing reaches ~/Downloads. This lost ~40 files before it was noticed. The fix is a real user gesture. Inject a fixed-position button whose onclick saves the prefetched blob, then click it with the computer tool. On ProQuest, pin its own "Download PDF" button to a fixed spot and real-click it. If a tab is already in the blocked state, open a fresh tab. Do not change Chrome's automatic-download permission. **Always `ls ~/Downloads` after each batch** rather than trusting the script's "saved".
-- Move every file out of ~/Downloads immediately (rename by key), validate magic bytes, page count and title, and OCR image-only scans (`pdftoppm -r 300` + `tesseract`) so quotes can be verified.
+| Situation | Route |
+|---|---|
+| Already on disk (project folders, Zotero, an earlier review) | Tier 0: match by identity, not by "newest PDF" |
+| Open access | OpenAlex `best_oa_location` / Semantic Scholar `openAccessPdf` / OSF / Frontiers / PLOS; check the bytes |
+| Paywalled, user signed in to the library in Chrome | **Library in the browser** (below; procedure in `references/library-download.md`) |
+| Only need to read it, not keep it | proxied article page + `get_page_text` (no download) |
+| PMC paper | scripts get a reCAPTCHA from PMC and 403 from Europe PMC's PDF render: Europe PMC `fullTextXML` for the open-access subset (text only), or the library route |
+| Lending-only book on the Internet Archive | full-text *search inside* from a Chrome tab (below); you can't download it |
+| Many papers for a review | `literature-review` skill: `acquire.py oa` first, then ONE downloader with `references/library-download.md` |
+| Sign-in form, Duo, terms page, bot check | stop; tell the user exactly what one action unblocks it |
 
-## Minimize foreground interruptions
-
-- Do not automatically open downloaded PDFs, activate Chrome, or switch the user's active tab to demonstrate success. Validate files locally; show a batch index or requested paper only when useful to the user.
-- Prefer a verified public PDF download, existing local/Zotero attachment, or a documented browser download-to-file operation that reuses the authenticated session. Keep research in the user's requested window/group and reuse research tabs; do not navigate their unrelated working tabs.
-- Publisher and library links may open foreground tabs (`target=_blank`), and native Save dialogs can take focus. When supported, read the observed link and navigate an existing background research tab instead of clicking a new-window link. Verify the current tool's behavior; do not assume a method stays in the background.
-- In Codex's browser API, a locator's `downloadMedia` or `waitForEvent("download")` followed by its returned path may avoid the PDF viewer and Save dialog. Use only currently documented APIs. These are candidates, not a verified universal authenticated-download solution: a ScienceDirect `downloadMedia` attempt timed out on 2026-11-01. Inspect browser/files after a timeout before retrying; repeated attempts can open duplicate tabs or dialogs. Ensure the outer call timeout exceeds the bounded download timeout.
-- If the authenticated PDF only saves through the viewer, use that fallback and complete Save yourself, then verify the file. On this Mac, Return did not complete one native Save dialog; clicking its explicit Save button did. Derive controls from fresh UI state. A necessary foreground step is acceptable; batch such steps and give a brief heads-up rather than repeatedly interrupting.
-- Do not export cookies, change global download preferences, or weaken browser protections merely to avoid focus changes. Reuse the signed-in browser. A new CalNet/MFA prompt is a specific access step to hand off when required, not proof of missing coverage.
-- Record the difference between public download, authenticated browser save, readable online full text, and unavailable full text. “Downloaded” and “read” are separate states. Never call a paper inaccessible solely because anonymous curl failed or a browser automation method timed out.
-
-OA discovery APIs are conservative: continue to author sites and repositories after a “closed” verdict. Conversely, an OA license does not guarantee that an anonymous downloader can pass a publisher's bot protection.
-
-## When to use
-
-- User names a specific paper to acquire (title + author or DOI)
-- A previous `paper-search` MCP attempt returned "closed" / "abstract-only"
-- A reference list shows ABSTRACT-ONLY for a paper to upgrade to FULL-PDF
-
-**When NOT to use:**
-- General literature search → use `paper-search` MCP directly
-- Verifying citation metadata → use `citation-checker`
-- Composing a literature review → use `research-27`
-
-## Operating modes
-
-Use the least disruptive working route, whether the user is present or absent. Existing authenticated library access can be used autonomously; ask the user only for a concrete sign-in/MFA step the agent cannot complete. Public routes remain useful for background acquisition.
+Never use Sci-Hub, Library Genesis or other unauthorized mirrors.
 
 ## Decision tree
 
-A valid PDF has PDF magic bytes, opens in a PDF parser, and matches the requested title, authors, and article/version. File size alone is not decisive; short legitimate papers may be below 50 KB. A success HTTP status alone is insufficient.
+A valid PDF has PDF magic bytes, opens in a parser, and matches the requested title, authors and version. Size and a
+200 status prove nothing (PMC answers 200 with a CAPTCHA page).
 
-### Tier 0 — Existing local copy / Berkeley library
+**Tier 0 — local copy.** Search the project's reference folders, earlier reviews' `papers/` and Zotero. Identify by
+bibliographic identity: title near the top of page 1, first author, year or DOI on pages 1–2. A paper that *cites*
+the target also contains its title words; don't file it.
 
-Search relevant local reference folders or Zotero first. Identify the attachment by bibliographic identity rather than taking the newest PDF in storage.
-
-For library acquisition, use https://www.lib.berkeley.edu/ → UC Library Search → title/author search → the matching record's **Download PDF** or publisher full-text link. Follow the actual observed link (often LibKey) rather than inventing proxy URL variants. Reuse the existing signed-in Chrome session; a separate command-line request does not inherit it. Verify institutional full-text access on the publisher page, save the actual article, and validate it locally. If Zotero Connector is available, it is an alternative acquisition route; verify the specific item's PDF attachment before copying it into the project.
-
-### Tier 1 — paper-search MCP (ASYNC default starting point)
-
-Covers arXiv, biorXiv, PsyArXiv, JOSS, SSRN, EuropePMC, PMC.
+**Tier 1 — open access by API (no email anywhere).**
 ```bash
-uv run --directory /Users/jacobzhang/paper-search-mcp paper-search search "<title>" -n 3 -s arxiv,semantic,crossref,openalex,europepmc,biorxiv,pmc
-uv run --directory /Users/jacobzhang/paper-search-mcp paper-search download <source> <id> -o "<dest_dir>"
+curl -s "https://api.openalex.org/works/doi:<DOI>?select=open_access,best_oa_location,locations,ids"
+curl -s "https://api.semanticscholar.org/graph/v1/paper/DOI:<DOI>?fields=openAccessPdf"
+uv run --directory /Users/jacobzhang/paper-search-mcp paper-search search "<title>" -n 3 -s arxiv,semantic,crossref,openalex,europepmc,biorxiv
 ```
+Never send the user's email or name to any service (no Unpaywall `email=`, no CrossRef `mailto=`); OpenAlex carries
+Unpaywall's open-access data without one. Don't stop on "closed": continue to author sites and repositories. An OA
+licence doesn't mean a script can pass the publisher's bot protection (Wiley OA → Cloudflare 403).
 
-### Tier 2 — Unpaywall / OpenAlex API
+**Tier 2 — the library in the browser** (section below). Default for paywalled papers when the user is signed in.
 
-```bash
-curl https://api.unpaywall.org/v2/<DOI>?email=jacobqqqzxt@gmail.com
-```
-If `is_oa: true`, follow `best_oa_location.url_for_pdf`. **DO NOT stop on `is_oa: false`** — keep going. Also: a `true` from Unpaywall doesn't guarantee anonymous fetch — Wiley OA URLs return Cloudflare 403 to `curl`. If anonymous retrieval fails, try the existing authenticated browser or continue through legitimate author/repository routes.
+**Tier 3 — web search for a legal copy.** `"<Full Title>" filetype:pdf`; author + year + filetype:pdf. Look for
+university repositories, escholarship, OSF, PsyArXiv, figshare, `sites.google.com`, Squarespace-hosted lab sites,
+course pages.
 
-### Tier 3 — PMC / EuropePMC direct
+**Tier 4 — the author's site.** `/publications`, `/cv`, `/papers`. Springer/Nature SharedIt view-only links count as
+publisher-sanctioned full text.
 
-If the metadata has a `PMC<id>`, try in order:
-```
-https://europepmc.org/articles/<PMCID>?pdf=render        # 302s to /api/getPdf — usually works
-https://www.ncbi.nlm.nih.gov/pmc/articles/<PMCID>/pdf/   # often returns HTML wrapper; check magic bytes
-```
+**Tier 5 — chapters and preprints.** Handbook chapters often have an OSF/PsyArXiv preprint (`https://osf.io/<id>/download`);
+say it is the preprint (wording and pages may differ).
 
-### Tier 4 — Google `filetype:pdf` web search
+**Tier 6 — hand off.** Report the exact obstacle (sign-in, coverage, bot challenge, terms page, failed download) with
+the title/DOI and a verified link. ILL or an author request only with the user's go-ahead.
 
-Highest-value gray-route step.
-- `"<Full Title>" filetype:pdf`
-- `"<First-author Lastname>" "<Year>" filetype:pdf`
+## Library in the browser
 
-Look for hits on `static1.squarespace.com`, `*.[univ].edu`, `sites.google.com`, `*.wixsite.com`, `escholarship.org`, `figshare.com`, `osf.io`, `psyarxiv.com`, university course handout pages.
+The mechanics (routes, JavaScript, the save steps, filing) live in one place:
+**`references/library-download.md`** — follow it whether you download yourself or brief one downloader agent. This
+section holds the rules that decide *whether* and *how carefully*.
 
-### Tier 5 — Author lab/personal website
+- **It is the user's identity.** Claude-in-Chrome is the user's real Chrome (read `claude-in-chrome`, or
+  `anthropic-skills:chrome-browser` in the desktop app, first): every request carries their IP and cookies, and a bot
+  block lands on **them**. Through the proxy, publishers see the *library's* address: bulk or systematic downloading
+  can get the proxy, or the user's library account, suspended. Fetch only papers that will be read, one at a time,
+  ≥ 20 s apart (Elsevier ≥ 120 s between Elsevier papers, and last).
+- **Challenges end the site.** A page titled or reading "Just a moment", "Checking your browser", "Verify you are
+  human", any CAPTCHA or Cloudflare challenge frame, an "access denied" page, or a blank page means a challenge has
+  fired: stop using that site for the session, record `bot_check`, tell the user, and never interact with or retry
+  around it. A page about excessive downloads or suspended access: stop all library work.
+- **Sign-in is the user's.** Entitlements were verified in Nov 2026 (UC Berkeley: LibKey library 83, proxy host
+  `libproxy.berkeley.edu`); the CalNet session itself must be checked each run. One click on the proxy's "UC Berkeley
+  CalNet Login" button may pass through on a live session; a password form or Duo prompt means it expired. Never type
+  credentials, approve MFA, create accounts or accept terms. Tell the user in chat, add a desktop notification
+  (`agent-notifications`) if they may be away (an unattended or scheduled run uses the channel the user set up for
+  blocking asks), and carry on with open-access work meanwhile. Extension site-permission prompts and Chrome's "allow
+  multiple downloads" question are the user's clicks too.
+- **Saves are verified, never assumed.** Chrome saves only the first *script-triggered* download per tab; later ones
+  fail **silently** while the script reports success (~40 files lost once). Every save is a real click on an injected
+  button — made only after the fetch returned a PDF — and every file is confirmed on disk, quarantined in its own new
+  folder, identity-checked and filed by script. Downloads you didn't start are never moved or deleted: another agent
+  (Codex runs these same skills) or the user may be saving through the same browser.
+- **Tabs and focus.** This session's tab group only: one anchor + one working tab while working, both closed at the
+  end; never the user's tabs; never work around a tool's refusal to move or focus a tab. The real click did not raise
+  the window in the Nov 2026 runs. Before a batch, check Chrome isn't set to "Ask where to save each file" (it would
+  turn each save into a focus-stealing dialog; the procedure has the read-only check) — if it is, ask the user.
+- **Delegating.** One downloader agent at a time, with the user's library authorization in its *launch prompt* (an
+  authorization sent later by message was refused). Search and reading agents never touch the browser.
+- **Not entitled / known quirks:** `references/berkeley-notes.md` (journals Berkeley doesn't license, as found).
 
-Google `"<Lastname> lab homepage"` or `"<Lastname> <University> publications"`. Look for `/publications`, `/cv`, `/papers`. Many academics post Springer/Nature SharedIt view-only links on these pages — those are publisher-sanctioned full-text access and count as a valid acquisition.
+## Reading without downloading
 
-### Tier 6 — Book-chapter / preprint server lookup
+When the user needs the content, not a file: open `https://journals-sagepub-com.libproxy.berkeley.edu/doi/full/<doi>`
+(or the matching proxied host) and read with `get_page_text` (up to ~50,000 characters; for the rest, remove the
+sections already read from the DOM with `javascript_tool`, then call it again). `javascript_tool` returns only ~1,000
+characters and blocks output containing `=` or query strings: use it for short sanitized extracts, or write long text
+into the page body and read it with `get_page_text`. Saving a PDF is a download and needs the user's yes when they only
+asked to read.
 
-For book chapters not in journal catalogs, look for the corresponding **PsyArXiv / OSF preprint**. Many handbook chapters are deposited there. Check author's site for the OSF DOI, then:
-```
-https://osf.io/<id>/download
-```
-Note the file may be the preprint version with minor textual differences from the published chapter.
+SAGE (journals.sagepub.com) returns Cloudflare 403 to curl and WebFetch; read it through Chrome. Supplement questions
+need three sources before "none": the PDF text, the publisher's supplement page, and CrossRef `relation` plus the
+publisher's file host (SAGE → figshare).
 
-### Tier 7 — Surface to user (do NOT bypass auth)
+## Books
 
-If public routes fail, try the authenticated Berkeley route before requesting help. Report the exact remaining obstacle (sign-in, coverage, bot challenge, failed download operation, or missing full text) and the exact title/DOI. Offer a direct PDF link when verified, plus the library record when needed. Berkeley ILL or an author request are fallbacks; do not send requests to others without user authorization.
-
-**Never** use Sci-Hub, Library Genesis, or other unauthorized mirrors. Recommend legitimate routes only.
-
-## Save conventions
-
-**Bottom-Up Wellbeing project** (path `Bottom-up*/`):
-- Folder: `references_deepening (claude)/pdfs/`
-- Filename: `refNN_FirstauthorLastnameYYYY_VenueOrSource.pdf` (e.g., `ref04_KneerHaybron2024_Nous_HappinessWellBeing.pdf`)
-- After download, run `pdftotext -layout "<dest>" "<dest>.txt"` for downstream grep
-- Validate silently; do not open each downloaded PDF. Provide a readable index with local PDF links when reporting results.
-
-**Other projects:** infer from existing reference-PDF folders; if none, ask the user.
+- **Internet Archive lending-only books** can still be searched: get `server` and `dir` from
+  `https://archive.org/metadata/<id>`, then from a Chrome tab on `archive.org/details/<id>` run
+  `await (await fetch('https://<server>/fulltext/inside.php?item_id=<id>&doc=<id>&path=<dir>&q=<term>', {credentials:'include'})).json()`.
+  Each hit gives a snippet and a scan leaf (printed page = leaf − offset). Strip snippets to plain text (the tool blocks
+  query-string-like output). curl gets "Item not available". You cannot read or download the whole book: say so.
+- Books and chapters with no PDF on LibKey or the publisher: try the library's e-book platforms (the catalogue
+  record's "View online": ProQuest Ebook Central, EBSCO eBooks; read chapters with `get_page_text`, download only if
+  the platform offers a chapter PDF), the author's preprint or an OSF copy, Google Books preview, and Internet Archive
+  search-inside. If none works, record `book` and list it under "not obtained".
 
 ## Validation and reading audit
 
-Check PDF magic/parseability, then extract text (`pdftotext -layout`) and verify the title, authors, DOI where present, page count, and version. Inspect scanned pages visually if text extraction fails. Do not treat an author surname match alone as sufficient. Semantic Scholar and author-site links can return a different paper or an annual report.
+- Magic bytes, page count, `pdftotext` **without `-layout`** (reading order; `-layout` interleaves two-column pages),
+  then title, authors, year/DOI near the top of page 1. Image-only scans: OCR (`pdftoppm -r 300` + `tesseract`), and
+  check a page against the image before quoting.
+- Reject: login/HTML wrappers saved as `.pdf`, repository cover sheets with nothing after them, supplements filed as
+  the article, a different paper with an overlapping title, working-paper versions when the published one was asked
+  for (or label them).
+- Record per paper: source URL/route, saved path, version, status (`filed`, `text only`, `readable online`,
+  `abstract only`, `not_entitled`, `bot_check`, `needs_login`, `needs_terms`, `book`), and whether it has been read.
+- In a literature review, `acquire.py add` (literature-review skill) does the identity check and filing in one step.
 
-Keep failed responses classified separately rather than deleting research records or leaving HTML wrappers labeled as valid PDFs. Record source URL, saved path, version, acquisition status, and reading status. Full-text XML/HTML or publisher view-only access can support reading but must not be counted as a downloaded PDF. Incomplete manuscripts, missing tables/supplements, and selected chapters must be labeled explicitly.
+## Minimize foreground interruptions
 
-For a literature review, read the actual main text, methods, results, tables, limitations, and relevant references before marking a paper read. Record page/section support for claims and distinguish reused datasets from independent replications.
+- Don't open downloaded PDFs, activate Chrome, or switch the user's active tab to show success. Validate locally;
+  report a batch index.
+- Publisher links often open foreground tabs and native Save dialogs take focus: navigate the existing working tab to
+  the observed href instead of clicking. If a foreground step is unavoidable (a Save dialog), batch such steps, give a
+  one-line heads-up, and click the dialog's explicit Save button (Return did not complete one).
+- Inspect the browser and files after a timeout before retrying; repeated attempts open duplicate tabs and dialogs.
 
-## Pilot results (2026-04-30, refs 1–10 + 38, 45 — UChicago era, before the account closed)
+## Save conventions
 
-12 of 13 papers retrievable via Tier 0 (Zotero+UChicago) when user clicks once:
+- **A handful of named papers** is this skill's job. When readers or a review will use them, run the
+  `literature-review` skill's `scripts/add_dois.py --root <folder> --flat <DOI …>` (metadata from CrossRef, no
+  hand-written list), then `acquire.py oa` and `acquire.py add`: the PDFs land in the folder the user named as
+  `Author et al. (Year) - Title.pdf`, with `fulltext/<KEY>.txt` and `records/` beside them, identity-checked.
+- A project with its own reference folder: follow it (e.g. the Bottom-Up Wellbeing project uses
+  `references_deepening (claude)/pdfs/refNN_FirstauthorYYYY_Venue.pdf`).
+- Otherwise `Author et al. (Year) - Title.pdf` with the `.txt` beside it.
+- Extracted text: `pdftotext` default reading order. The generic `pdf` skill's `-layout` suggestion is for
+  layout-faithful output, not for reading or quoting. Publisher stamps ("Downloaded by … at …", APA's copyright
+  footer) land in the text; readers ignore them (`check_quotes.py` strips them).
+- Record the printed-page offset when it isn't 0 (a cover sheet shifts it), so readers cite printed pages.
 
-| Tier route | Count | Examples |
-|---|---|---|
-| Tier 0 — Zotero+UChicago | 12 | Wiley OA, Nature, IEEE, Springer Nat Hum Behav, Wiley J Pers (PMC), arXiv (also Tier 0 via institutional access) |
-| Tier 6 — OSF preprint | 1 | Kennedy 2022 Guilford handbook chapter (book chapters not in journal catalogs) |
-| Bot-detection failures w/o Tier 0 | 3 | Wiley OA papers — Cloudflare 403 blocks curl; Tier 0 bypasses cleanly |
+## Common mistakes
 
-**Headline lesson:** Tier 0 is the default for SYNC mode *when institutional access is live*. Public routes and existing authenticated library access can both be autonomous; Tier 4 (Google filetype:pdf) and Tier 6 (OSF preprint) cover the cases Zotero can't.
+| Mistake | Instead |
+|---|---|
+| Believing a script's "saved" | real-click save, then `acquire.py wait-file` / `dl-new` |
+| Sending the user's email to Unpaywall/CrossRef | OpenAlex / Semantic Scholar, no email |
+| Retrying after a challenge, waiting one out, or allowing "two strikes" | stop that site at the first challenge |
+| Calling a paper unavailable because curl failed | try the signed-in library route first |
+| `pdftotext -layout` | default reading order |
+| Filing by title-word overlap alone | title near the top of page 1 + first author + year/DOI |
+| Typing into a CalNet form "just once" | never; hand the sign-in to the user |
+| Telling a helper about library access after launch | put the authorization in its launch prompt |
