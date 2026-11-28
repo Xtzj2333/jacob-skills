@@ -46,8 +46,9 @@ State the shape in one line and go. C and D: read `references/follow-ups.md`.
    Codex's); keep the reviews independent unless the user asked to compare them, and say in the method which agent
    read which of the other's files.
 5. **Ask for the library sign-in now** if paywalled papers will be needed (shape B usually; A only if the user wants
-   PDFs): it is the one step only the user can do, and it had expired in earlier runs by the time downloads started.
-   Don't wait for it; if it is still missing when downloads begin, notify the user (`paper-retrieval` says how) and
+   PDFs). It is the user's own library: `paper-retrieval/references/libraries.md` has the values per institution
+   (this skill's examples are Berkeley's). The sign-in is the one step only the user can do, and it had expired in
+   earlier runs by the time downloads started. Don't wait for it; if it is still missing when downloads begin, notify the user (`paper-retrieval` says how) and
    carry on with open access.
 6. Run `reports-catalog` before choosing the page's path. Write `README.md` (what was asked, verbatim; layout; state)
    now and update it at the end of every phase. Keep a running `COORDINATOR_PLAN.md` (decisions, timestamped status)
