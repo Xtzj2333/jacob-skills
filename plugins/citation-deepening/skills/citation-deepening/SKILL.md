@@ -29,7 +29,7 @@ Mechanics for building a "further-details" (deepening) document for citations in
 
 ## When NOT to Use
 
-- Forward-looking literature search ("find me papers about X") — that's `research-27`.
+- Forward-looking literature search ("find me papers about X") — that's `paper-search` (or `literature-review` for a review of the user's own idea).
 - Bibliography-formatting cleanup ("convert to PNAS NLM style") — that's a separate formatting pass, not a content-verification pass.
 - Brand-new manuscript without any citations yet.
 - the user says "just check the abstracts" — that's a lighter pass; you can still use this skill but skip Step 3 (verbatim quoting) and produce only the verdict table.
@@ -70,12 +70,12 @@ For each cite in scope, try in this order:
 |---|---|
 | **arXiv preprint** (any DOI starting with `10.48550/arXiv.` or arXiv ID present in cite) | `curl -sL https://arxiv.org/pdf/<arxiv_id>v<n>.pdf -o pdfs/refNN_*.pdf` — almost always works |
 | **JOSS / open-access journal** | `curl https://joss.theoj.org/papers/<doi>.pdf` — works |
-| **PMC-deposited (NIH-funded)** | `curl https://pmc.ncbi.nlm.nih.gov/articles/PMC<id>/pdf/` — sometimes works depending on PMC's gating |
+| **PMC-deposited (NIH-funded)** | Don't send scripts to PMC: it answers them with a reCAPTCHA page (HTTP 200, HTML), and repeated hits block the user's browser for hours. Europe PMC `https://www.ebi.ac.uk/europepmc/webservices/rest/<PMCID>/fullTextXML` gives the text for the open-access subset (cite sections, not pages); otherwise the library route |
 | **Author preprint** | WebSearch the author's name + paper title; many psych authors host preprints on personal academic sites (`erinwestgate.com`, etc.) |
 | **SSRN preprint** | Often returns HTML, not PDF; usually not worth the time |
-| **Wiley / Elsevier / Springer / Nature** journal landing | Almost always paywalled. **Don't waste time.** Mark as ABSTRACT-ONLY and use the abstract page metadata. |
+| **Wiley / Elsevier / Springer / Nature / APA / SAGE / T&F** | Paywalled to scripts. If the user has institutional access signed in (e.g. the Berkeley library in Chrome), get it through the `paper-retrieval` skill's library route, one paper at a time. Otherwise mark ABSTRACT-ONLY and use the abstract page metadata. |
 
-After each `curl`, verify with `file pdfs/refNN_*.pdf`. If it returns "HTML document text" instead of "PDF document," the download failed — delete and label the cite as ABSTRACT-ONLY.
+After each download, verify with `file pdfs/refNN_*.pdf` and check that the title and first author are near the top of page 1 (a paper that *cites* the target, a supplement, or a repository cover sheet can pass a looser check). If it returns "HTML document text" instead of "PDF document," the download failed — delete it and try the next route, or label the cite ABSTRACT-ONLY.
 
 **Do not download paywalled PDFs through unofficial channels** (Sci-Hub, etc.). Honestly labeling cites as ABSTRACT-ONLY is better than the appearance of full verification.
 
@@ -83,21 +83,30 @@ After each `curl`, verify with `file pdfs/refNN_*.pdf`. If it returns "HTML docu
 
 ```bash
 for f in pdfs/ref*.pdf; do
-  pdftotext -layout "$f" "${f%.pdf}.txt"
+  pdftotext "$f" "${f%.pdf}.txt"
 done
 ```
 
-`-layout` preserves columns, which matters for two-column conference papers (BERT, SBERT) but doesn't hurt for single-column papers.
+Use the default reading order, not `-layout`: `-layout` keeps the page's physical lines, so on two-column papers each text line runs across both columns and verbatim quotes stop matching. Tables, figures and statistics often extract badly (dropped minus signs, rotated tables, footnote markers glued onto numbers): read those from the PDF page image. Image-only scans need OCR (`pdftoppm -r 300` + `tesseract`).
 
 ### Step 5 — Pull manuscript-claim contexts
 
-For each cite in scope, grep the manuscript for the bracket-citation pattern:
+For each cite in scope, list every place the manuscript cites it. A plain grep misses lists and ranges (`[3, 5, 1]`,
+`[1-3]`) and matches `[12]` when looking for `[1]`; this expands them:
 
 ```bash
-for n in 1 2 3 4 5 6 7 8 9 10; do
-  echo "===== [$n] ====="
-  grep -nE "\[($n|[0-9]+, ?$n|$n,)" path/to/manuscript.md | head -5
-done
+python3 -I - path/to/manuscript.md 1 2 3 4 5 6 7 8 9 10 <<'PY'
+import re, sys
+text, want = open(sys.argv[1], encoding="utf-8").read().splitlines(), {int(n) for n in sys.argv[2:]}
+for i, line in enumerate(text, 1):
+    for m in re.finditer(r"\[(\d+(?:\s*[-–,]\s*\d+)*)\]", line):
+        nums = set()
+        for part in re.split(r"\s*,\s*", m.group(1)):
+            a, _, b = part.partition("-") if "-" in part else part.partition("–")
+            nums |= set(range(int(a), int(b) + 1)) if b else {int(a)}
+        for n in sorted(nums & want):
+            print(f"[{n}] line {i}: {line.strip()[:160]}")
+PY
 ```
 
 Record the **manuscript line number, the verbatim sentence, and the section** where each cite appears. A single cite may appear multiple times (intro framing + methods detail + discussion); record all of them — claim-source mismatches often show up only at one of the appearance sites.
@@ -156,6 +165,8 @@ PASS / FAIL / PASS-WITH-NOTES headline.
 
 The agent runs in a clean context window so it can't unconsciously rationalize a mismatch as a near-match. **No-hallucination is the user's standard. Don't skip this.**
 
+Tell the validator three more things, each learned from a large audit: (1) a verbatim match is not enough: read the sentences before and after each quote, because a quote cut just before its qualifying clause still matches; (2) PDF page numbers and printed page numbers differ: check both before calling a locator wrong; (3) open the page image for any table or figure a claim depends on. A script can do the verbatim part first: a search of the `.txt` that ignores case, whitespace, line-break hyphens and curly-vs-straight quotes.
+
 If the validator returns FAIL, fix the offending quotes before delivering the doc.
 
 ### Step 8 — Surface citation-metadata errors as TODOs
@@ -181,6 +192,17 @@ open "references_deepening (claude)/citation_deepening_refs<range> (claude).docx
 
 No PDF render. Don't ask whether to render PDF.
 
+## At scale (a long report or a whole review)
+
+When the citations number in the hundreds (an audit of Claude's own long reports, or a literature review's
+synthesis), the same audit runs as a pipeline: list every citation site by script, give each clean-context checker
+about 12 sites, check every quote by script, and apply fixes with agents that each own specific files and log old and
+new text, keeping pre-change copies. Triage checker flags by DOI, because Semantic Scholar rate limits make almost
+every reference look "found in one database only". Keep the headline counts a true partition (holds up / corrected /
+not checkable) and report "passages changed" separately. The `literature-review` skill's verify and apply briefs carry
+the checker method; its scripts expect `[@Key]` citations and a `fulltext/<KEY>.txt` corpus, so a numbered
+manuscript needs a number→key map before they can be used.
+
 ## How to think about the work
 
 The deepening doc is *not* a literature review or a research note. It is a **claim-by-claim audit**. The skill of writing a good one is staying close to the source, quoting verbatim, and resisting the urge to summarize-then-paraphrase. Verbatim quotes plus page numbers force the reader (the user) to confront exactly what the cited paper said vs. what the manuscript says.
@@ -201,7 +223,9 @@ If the source PDF is unobtainable, *say so* — don't paper over it with confide
 | Skipping the validation agent | Hallucinated quotes slip through; the user's "no hallucination" standard violated | Always run a separate-context validator (see Step 7) |
 | Auto-editing citation metadata when you find an error | Substantive changes happen without the user's sign-off; "faithful formatter" rule violated | Surface as TODO; let the user decide |
 | Treating the *abstract* of a paper as if it's been fully read | Specific in-paper claims (figures, tables, robustness checks) get attributed wrongly | Label confidence FULL-PDF vs ABSTRACT-ONLY explicitly per cite; never quote from a paper you only have the abstract of |
-| Downloading paywalled PDFs through unofficial channels | License/ethics issue; also wastes time when the paywall path doesn't work | If paywalled, mark ABSTRACT-ONLY and move on |
+| Downloading paywalled PDFs through unofficial channels | License/ethics issue | Use the user's legitimate institutional access (`paper-retrieval`); if there is none, mark ABSTRACT-ONLY and move on |
+| Accepting a quote because it matches verbatim | The quote is real but cut before its qualifier, or the sentence around it says something the paper doesn't (about a third of quote-built sentences in one large audit) | Validator reads the surrounding sentences |
+| Citing the PDF page as the printed page | Wrong locators throughout | Printed pages unless marked "PDF p." |
 | Not pulling **all** appearance sites of a cite | Mismatch shows up only on one occurrence (e.g., methods context fine, intro framing wrong); you mark ✅ when you should have marked 🟡 | grep for `\[N\]` everywhere it appears, not just the first hit |
 | Rendering PDF in addition to docx | Wastes time; the user explicitly turned off PDF rendering | docx only |
 
