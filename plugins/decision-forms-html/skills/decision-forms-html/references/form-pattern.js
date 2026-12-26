@@ -5,6 +5,8 @@
 // - Radios are clickable-to-uncheck (mousedown + click handlers track _lastChecked)
 // - localStorage persists selections + free-text across reloads
 // - Sticky toolbar exposes copy-all (Markdown), download-json, clear-all
+// - Copy-all and the JSON download name their own page (title, path, loaded + copied
+//   times), read from the browser at runtime so a paste is traceable in any chat
 // - Per-question Clear button as discoverable fallback
 // - Absorbed-content cleanup: when relocating user text out of a fieldset,
 //   wipe that decision-id from storage gated by a render-version key
@@ -59,6 +61,24 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       localStorage.setItem(RENDER_VERSION_KEY, CURRENT_RENDER);
     } catch (e) { console.warn('absorb-cleanup failed:', e); }
+  }
+
+  // --- Page identity: which file, and which version of it, these answers belong to ---
+  // A reply page can be overwritten while its tab stays open, so record when this tab
+  // loaded it: a file saved later than that is not the version that was answered.
+  // (Not document.lastModified: WebKit returns the current time for local files.)
+  const LOADED_AT = new Date();
+  function stamp(d) {
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+  function pageIdentity() {
+    let path = location.origin + location.pathname;  // hosted page: no query or hash, they can carry tokens
+    if (location.protocol === 'file:') {
+      try { path = decodeURIComponent(location.pathname); } catch { path = location.pathname; }
+    }
+    const file = path.split('/').pop() || 'page';
+    return { title: document.title.trim() || file, path, file, loaded: stamp(LOADED_AT) };
   }
 
   function load() {
@@ -159,7 +179,9 @@
   }
   function copyAll() {
     const state = readForm();
-    let md = '# My responses\n\n';
+    const page = pageIdentity();
+    let md = `# My responses: ${page.title}\n- **Page:** ${page.path}\n`
+           + `- **Page loaded:** ${page.loaded}\n- **Copied:** ${stamp(new Date())}\n\n`;
     let answered = 0;
     Object.entries(state).forEach(([id, v]) => {
       if (!v.choice && !v.comment) return;
@@ -186,13 +208,14 @@
       .catch(err => showToast('Copy failed: ' + err.message, '#b33'));
   }
   function downloadJSON() {
-    const payload = { generated_at: new Date().toISOString(), responses: readForm(),
+    const page = pageIdentity();
+    const payload = { page, generated_at: new Date().toISOString(), responses: readForm(),
                       archive_marks: getMarks(), card_comments: getChipComments() };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `responses_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `responses_${page.file.replace(/\.html?$/i, '')}_${new Date().toISOString().split('T')[0]}.json`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 500);
     showToast('Downloaded JSON');
