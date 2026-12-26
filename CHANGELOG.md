@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-26 — `decision-forms-html` 0.3.0: copied responses name their page
+
+**TL;DR:** `claude plugin marketplace update jacob-skills`, then `claude plugin update decision-forms-html@jacob-skills`, then start a new session.
+
+**Copy all** used to start with a bare `# My responses`, so a paste into a new chat (or Codex, or Slack) didn't say which page it answered. `form-pattern.js` now fills in the page's title, full path, load time and copy time. **Download JSON** carries the same details under `page`, and its filename includes the page's name.
+
+- If the file was saved after **Page loaded**, the answers are to an earlier version of the page.
+- On a hosted page the path is the URL without its query or hash.
+- Pages already built keep the old heading until they are rebuilt. Anything that looks for a line that is exactly `# My responses` should match the start of the line instead.
+
 ## 2026-11-27 — Literature bundle: `literature-review` (new), `paper-retrieval` and `paper-search` rewritten, `citation-deepening` updated
 
 **TL;DR:**
