@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-31 — `show-manuscript-changes` (new)
+
+**TL;DR:**
+
+```
+claude plugin marketplace update jacob-skills
+claude plugin install show-manuscript-changes@jacob-skills
+python3 -m pip install pymupdf
+```
+
+Then start a new session. Word files also need LibreOffice.
+
+When Claude proposes, explains or makes specific edits to a manuscript, it now shows each one on the typeset page: the old passage with the changed words in red, the new one in yellow, the exact From → To wording, and the reason. It works on a copy until you approve the edit. The skill fires by itself; you can also ask "show me what you want to change". `chrome-tab` and `decision-forms-html` are used if you have them, and are not required.
+
 ## 2026-12-26 — `decision-forms-html` 0.3.0: copied responses name their page
 
 **TL;DR:** `claude plugin marketplace update jacob-skills`, then `claude plugin update decision-forms-html@jacob-skills`, then start a new session.

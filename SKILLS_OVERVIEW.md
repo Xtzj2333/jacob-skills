@@ -3,7 +3,7 @@
 Nine collaborator-facing skills, grouped by purpose:
 
 - **Citations** — `research-27` (produce), `citation-deepening` (verify content), `source-quality-check` (rate quality)
-- **Manuscript revision loop** — `commented-edit-roundtrip` (bridges margin comments and TODOs), `revision-queue` (state machine + audit log)
+- **Manuscript revision loop** — `commented-edit-roundtrip` (bridges margin comments and TODOs), `revision-queue` (state machine + audit log), `show-manuscript-changes` (before-and-after pictures of each edit on the typeset page; fires by itself, documented in its own SKILL.md)
 - **Push utility** — `tony-github-push`
 - **Project navigation** — `project-map` (creates and maintains `MAP.md` orientation files at project roots)
 - **Reading what Claude renders** — `chrome-tab` (opens a page in the right Chrome window and tab group without stealing focus; macOS + Chrome only, and the one skill here that needs a post-install step)

@@ -21,6 +21,7 @@ A Claude plugin marketplace bundling Jacob's research and manuscript-revision wo
 | `paper-search` | Finds and verifies papers across OpenAlex, Semantic Scholar, CrossRef, PubMed and Europe PMC. |
 | `source-quality-check` | Rates each cited reference on venue tier, peer-review status, recency-sensitivity, and author credibility. |
 | `commented-edit-roundtrip` | Round-trip editing via Word margin comments. Two modes: perpetual inbox (single .docx the user keeps commenting in forever) and one-shot rewrite (Claude returns the rewrite plus a comments-on-original audit copy). |
+| `show-manuscript-changes` | Shows every proposed or finished manuscript edit on the typeset page: before-and-after pictures with the changed words highlighted, From → To wording, and the marked PDF open in the browser. Works on LaTeX/PDF and Word. Fires by itself when Claude proposes or makes specific edits. Needs PyMuPDF; LibreOffice for Word files. |
 | `revision-queue` | Multi-round revision state machine: two coordinated files (open todos + append-only changelog). Pairs with `commented-edit-roundtrip`. |
 | `project-filename` | Per-project output filename convention `<role> [<project>].<ext>`. Invoked by `revision-queue`, `commented-edit-roundtrip`, and `citation-deepening` to resolve filenames consistently across sessions without env-vars. |
 | `tony-github-push` | Push manuscript edits to a configured remote/branch. Repo URL and branch are read from the user's CLAUDE.md or env, not hardcoded. |
@@ -41,6 +42,7 @@ A Claude plugin marketplace bundling Jacob's research and manuscript-revision wo
 /plugin install paper-search@jacob-skills
 /plugin install source-quality-check@jacob-skills
 /plugin install commented-edit-roundtrip@jacob-skills
+/plugin install show-manuscript-changes@jacob-skills
 /plugin install revision-queue@jacob-skills
 /plugin install tony-github-push@jacob-skills
 /plugin install project-map@jacob-skills
