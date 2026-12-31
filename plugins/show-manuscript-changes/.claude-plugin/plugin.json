@@ -1,0 +1,7 @@
+{
+  "name": "show-manuscript-changes",
+  "description": "Use when proposing, explaining or making specific edits to a manuscript or similar document (paper, supplement, thesis, grant, report; LaTeX, Word, Google Docs or PDF), such as a reworded sentence, a table cell, a footnote, a caption, a corrected number, or fixes for reviewer or co-author comments. Also when the user asks \"what would you change?\", \"which sentence to what?\", \"show me the changes\", \"highlight what you edited\" or \"open the relevant part of the manuscript\". Not for drafting new text from scratch, or for code.",
+  "author": {
+    "name": "Jacob Zhang"
+  }
+}

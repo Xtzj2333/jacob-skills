@@ -134,6 +134,11 @@
       "name": "literature-review",
       "source": "./plugins/literature-review",
       "description": "Use when the user wants a literature review, reading guide or \"which papers should I read\" for a research idea or project of their own — especially \"comprehensive lit review\", \"actually download the papers and read them\", \"is there literature on my idea\", \"has anyone already done this?\", \"what should I cite for designing this study\", \"double-check the review against the raw papers\", \"check Codex's / the other review\", \"integrate the reviews with my notes\", or picking up an earlier review on the same project. Skip for fetching one named paper (paper-retrieval), a quick topic search (paper-search), checking an existing manuscript's citations (citation-deepening), or a \"research 27\" brief."
+    },
+    {
+      "name": "show-manuscript-changes",
+      "source": "./plugins/show-manuscript-changes",
+      "description": "Use when proposing, explaining or making specific edits to a manuscript or similar document (paper, supplement, thesis, grant, report; LaTeX, Word, Google Docs or PDF), such as a reworded sentence, a table cell, a footnote, a caption, a corrected number, or fixes for reviewer or co-author comments. Also when the user asks \"what would you change?\", \"which sentence to what?\", \"show me the changes\", \"highlight what you edited\" or \"open the relevant part of the manuscript\". Not for drafting new text from scratch, or for code."
     }
   ]
 }
