@@ -1,5 +1,25 @@
 # Changelog
 
+## 2027-01-01 — `chrome-tab` 0.7.0: your tab groups come first
+
+**TL;DR:**
+
+```
+claude plugin marketplace update jacob-skills
+claude plugin update chrome-tab@jacob-skills
+chrome-tab helper install
+```
+
+Then start a new session. The last line matters if you use the helper extension: it reloads the extension by itself, and without it the new rules don't apply.
+
+Refreshing a page with `--group X` used to move its tab into X. If that was the only tab in a group you had made, Chrome deleted the group. Now:
+
+1. A page that is open in a tab group is reloaded there and stays, whatever group or window Claude names.
+2. A new page joins the group of a related one: another version of the same file, or a page from the same set (a subfolder of its own inside a reports folder).
+3. Everything else is placed by topic, as before.
+
+Ask for a page to be moved and Claude uses `--regroup`. `chrome-tab list --tabs` shows the pages in each group, so Claude can find the group you already have for a topic. The tool can't tell who made a group, so it treats every group as yours.
+
 ## 2026-12-31 — `show-manuscript-changes` (new)
 
 **TL;DR:**
