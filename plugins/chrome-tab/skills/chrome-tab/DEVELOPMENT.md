@@ -2,7 +2,7 @@
 
 `SKILL.md` is for using the tool. This file is for changing it: what each file does, where the
 tool keeps state, how to test without touching the user's Chrome, how to release, and the facts
-about Chrome that took a day each to learn. Current version: 0.6.0 (2026-09-30).
+about Chrome that took a day each to learn. Current version: 0.7.0 (2027-01-01).
 
 ## Files
 
@@ -19,7 +19,11 @@ about Chrome that took a day each to learn. Current version: 0.6.0 (2026-09-30).
 
 ## How `open` places a page
 
-`cmd_open` asks the helper for its host facts (`helper_host`). If the helper answers, window names are read by Chrome's pid (`list_windows(pid)`, JXA `Application(pid)`) and the window/group list comes from the extension (`helper_call("windows")`). Then:
+`cmd_open` asks the helper for its host facts (`helper_host`). If the helper answers, window names are read by Chrome's pid (`list_windows(pid)`, JXA `Application(pid)`) and the window/group/page list comes from the extension (`helper_call("windows")`).
+
+**The user's grouping comes first** (0.7.0). For each page, `standing_place()` (pure; `test-target.py` pins it) looks for the page itself in a tab group, in any window, then for a related page. `page_family()` decides what is related: another version of the same file (same project, same `plain_name()`), or a page of the same set (the same subfolder of a reports folder, or another version of it). The reports folder itself is never a set, because a project keeps every topic there; a git worktree counts as its project; Claude-in-Chrome's groups never count. Such a page goes to the helper with `groupId` (and `tabId` for an open copy), so its tab is never regrouped, and `--group`/`--window` don't apply. `--regroup` and `--new-window` skip this step; `--no-reuse` adds the second copy to the same group. The tool can't tell who made a group, so it treats every group as the user's. A page placed this way is remembered for the session only if nothing was.
+
+Every other page goes through these steps:
 
 1. `topic_name()`: `--group`, else the `--window` name given on this call, else the session's remembered group, else the file's project folder (`project_of`: the parent of `reports (claude)/`, or `~/Claude/reports/<topic>/`), else the current folder, else "Claude pages".
 2. `plan_placement()` (pure; `test-target.py` pins it) matches the topic against every window's groups with `group_score()`. A score of 2 means the same words. A score of 1 means every word of the shorter name, with at least four letters, starts a word of the longer one. Short names match only exactly or as the other name's initials (`is_initials`: "FE" ⇔ "Free Expression"), and Claude-in-Chrome's groups (`CIC_GROUP`) never match. A hit wins in whichever window it lives; ties go to the home window, then the session's last window. With no hit, the page gets a new group named after the topic, in the `--window` target, else the window named for a folder the file or cwd sits in (`project_window`: exact name or initials only), else the home window.
@@ -149,7 +153,8 @@ A `restore-focus.sh` wrapper exits in ~5.7 ms when no snapshot is pending — wo
 - **AppleScript `move tab` destroys the tab.** In Chromium it inserts a blank New Tab and closes the original (`window_applescript.mm`). Use the helper's `move`/`moveGroup`.
 - **AppleScript `set URL` asks macOS to raise Chrome twice**, about 0.4 s apart. macOS grants that only when the user has been idle a while, so a flash appears while they read, not while they type. The helper path makes no such request. `open -g` doesn't help either.
 - **The extension API has no window name.** Names ("Name window…") exist only as AppleScript's `given name`. Window ids are the same numbers on both sides, so the tool joins them by id.
-- **Chrome deletes a group when its last tab closes.** A session's remembered group can be gone the next time it opens a page; placement then makes a fresh group of the same name.
+- **Chrome deletes a group when its last tab closes or moves out.** Until 0.7.0 a refresh with `--group X` moved the open tab into X. Twice that emptied a group the user had made (31 Dec 2026, 1 Jan 2027). The pages of a multi-page report link to each other, so the tab may show another page of the set than the one the user opened: matching the exact address is not enough.
+- **Same, for a session's own group:** A session's remembered group can be gone the next time it opens a page; placement then makes a fresh group of the same name.
 - **`tabGroups.move` keeps the group id**, but while the group moves, its tab reports `groupId` -1 and then comes back.
 - **Nothing in the extension API selects a tab by itself** (measured 2026-09-20, headless Chrome for Testing 153): `tabs.create({active: false})`, `tabs.group()` making a brand-new group, `tabGroups.update` and `tabGroups.move` into another window all leave every window showing the tab it showed. Only `tabs.update({active: true})` moves it. So when a page "jumps to the front", look for an explicit select, not for a side effect of grouping.
 - **Claude-in-Chrome** creates its session group in `chrome.windows.getLastFocused()` and titles it "Claude" ("Claude (MCP)" in older versions; ⌛/🔔/✅ prefixes from the side panel). It checks every tool call against its own group, so a page must never be added to that group. In a real browser its listener regroups a tab that moves to another window into a *new* group, so the group id changes after every cross-window move. Nothing in the hook depends on the id.

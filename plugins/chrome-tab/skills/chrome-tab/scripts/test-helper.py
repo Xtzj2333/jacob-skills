@@ -225,7 +225,7 @@ class EndToEnd(unittest.TestCase):
         cls.install_out = out.stdout
         cls.pages = cls.dir / "pages"
         cls.pages.mkdir()
-        for name in "abcdef":
+        for name in "abcdefghijk":           # g to k: not open yet when the command-line tests start
             (cls.pages / f"{name}.html").write_text(f"<title>page {name}</title><h1 id=x>{name}</h1>")
         cls.chrome = subprocess.Popen(
             [BROWSER, "--headless=new", f"--user-data-dir={cls.profile}",
@@ -410,7 +410,7 @@ class EndToEnd(unittest.TestCase):
         # chrome-tab itself, with AppleScript disabled: names come from the host's Chrome by
         # pid, so this only works if the whole helper path works.
         wid = self.window_id()
-        out = subprocess.run([sys.executable, str(SCRIPT), "open", str(self.pages / "c.html") + "",
+        out = subprocess.run([sys.executable, str(SCRIPT), "open", str(self.pages / "g.html"),
                               "--window", str(wid), "--group", "CLI group"],
                              env=self.env, capture_output=True, text=True)
         if "AppleScript is disabled" in (out.stderr + out.stdout):
@@ -466,26 +466,170 @@ class EndToEnd(unittest.TestCase):
             ct.jxa(ct.JXA_NAME, host["chrome_pid"], other, "elsewhere")
         except Exception as e:
             self.skipTest(f"can't name windows in this headless build by pid ({e})")
-        ct.helper_call("open", url=self.url("b") + "?existing", windowId=other, group="Mail archive")
+        ct.helper_call("open", url=self.url("b") + "?existing", windowId=other, group="Choir")
         env = dict(self.env, CHROME_TAB_HOME_WINDOW="home")
-        out = subprocess.run([sys.executable, str(SCRIPT), "open", str(self.pages / "d.html"),
-                              "--group", "mail archive"], env=env, capture_output=True, text=True)
+        out = subprocess.run([sys.executable, str(SCRIPT), "open", str(self.pages / "h.html"),
+                              "--group", "choir"], env=env, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
-        self.assertIn("Chrome window “elsewhere”, group “Mail archive”", out.stdout)
+        self.assertIn("Chrome window “elsewhere”, group “Choir”", out.stdout)
         self.assertIn("followed the group", out.stdout)
         # a topic nobody has → a new group in the home window, and the session remembers it
-        # ("Grooming": no earlier test makes that group; e.html is already open in home, so
-        # this is also the reuse path getting grouped)
-        out = subprocess.run([sys.executable, str(SCRIPT), "open", str(self.pages / "e.html"),
+        # ("Grooming": no earlier test makes that group; i.html is already open in home without
+        # a group, so this is also the reuse path getting grouped)
+        ct.helper_call("open", url=self.url("i"), windowId=home)
+        out = subprocess.run([sys.executable, str(SCRIPT), "open", str(self.pages / "i.html"),
                               "--window", "Grooming"], env=env, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
         self.assertIn("Chrome window “home”, group “Grooming” (new", out.stdout)
         self.assertIn("“Grooming” is the tab group", out.stdout)
         self.assertIn("other groups in this window:", out.stdout)
-        out = subprocess.run([sys.executable, str(SCRIPT), "open", str(self.pages / "f.html")],
+        out = subprocess.run([sys.executable, str(SCRIPT), "open", str(self.pages / "j.html")],
                              env=env, capture_output=True, text=True)
         self.assertIn("Chrome window “home”, group “Grooming”", out.stdout)
         self.assertNotIn("(new", out.stdout)
+
+    # --- the user's own grouping (0.7.0)
+
+    def reader(self, *names, folder="s1.v5_2026-12-31_side-by-side"):
+        d = self.pages / "Paper" / "reports (claude)" / folder
+        d.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (d / name).write_text(f"<title>{name}</title>")
+        return [d / name for name in names]
+
+    def cli(self, *args, session="grouping", **env):
+        out = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True,
+                             env=dict(self.env, CLAUDE_CODE_SESSION_ID=session, **env))
+        if "AppleScript is disabled" in (out.stderr + out.stdout):
+            self.skipTest("this headless build doesn't answer Apple events by pid")
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        return out.stdout
+
+    def group_of(self, tab_id):
+        g = ct.helper_call("tab", tabId=tab_id)["group"]
+        return g and g["title"]
+
+    def test_10_windows_lists_the_pages(self):
+        wid = self.window_id()
+        r = ct.helper_call("open", url=self.url("a") + "?listed", windowId=wid, group="Listed")
+        ct.helper_call("open", url="data:text/html," + "x" * 5000, windowId=wid)
+        w = next(w for w in ct.helper_call("windows") if w["id"] == wid)
+        page = next(p for p in w["pages"] if p["id"] == r["tabId"])
+        self.assertEqual((page["groupId"], page["active"]), (r["group"]["id"], False))
+        self.assertTrue(page["url"].endswith("a.html?listed"))
+        self.assertEqual(len(w["pages"]), w["tabs"])
+        self.assertLess(max(len(p["url"]) for p in w["pages"] if p["url"].startswith("data:")), 100)
+
+    def test_11_the_incident_of_1_january(self):
+        # The user keeps two readers in groups of their own; sessions refresh them with
+        # `--group "Code"`. Until 0.7.0 that emptied both groups and Chrome deleted them.
+        wid = self.window_id()
+        prepare, table, figure = self.reader("11_prepare.html", "12_table-1.html", "13_figure.html")
+        start, = self.reader("00_start-here.html", folder="s1.v5_2026-12-31_side-by-side-studies-2-3")
+        ct.helper_call("open", url=self.url("b") + "?code", windowId=wid, group="Code")
+        p1 = ct.helper_call("open", url=ct.to_url(str(table)), windowId=wid, group="P1 Code")
+        p2 = ct.helper_call("open", url=ct.to_url(str(start)), windowId=wid, group="P2 Code")
+        before = self.groups(wid)
+
+        out = self.cli("open", table, "--window", wid, "--group", "Code")             # refresh
+        self.assertIn("1 reloaded in place", out)
+        self.assertIn("group “P1 Code”", out)
+        self.assertIn("left in the group it was in, not “Code”", out)
+        out = self.cli("open", prepare, figure, "--window", wid, "--group", "Code")   # other pages of the set
+        self.assertIn("2 new tab(s)", out)
+        self.assertIn("beside “12_table-1.html”, a page of the same set, not “Code”", out)
+        out = self.cli("open", start, "--window", wid)                                # no group named
+        self.assertIn("group “P2 Code”", out)
+        self.assertNotIn(", not “", out)
+
+        after = self.groups(wid)
+        self.assertEqual((self.group_of(p1["tabId"]), self.group_of(p2["tabId"])), ("P1 Code", "P2 Code"))
+        self.assertEqual({t: after[t]["id"] for t in ("Code", "P1 Code", "P2 Code")},
+                         {t: before[t]["id"] for t in ("Code", "P1 Code", "P2 Code")})
+        self.assertEqual([after[t]["tabs"] - before[t]["tabs"] for t in ("Code", "P1 Code", "P2 Code")], [0, 2, 0])
+
+    def test_12_one_call_with_pages_for_two_places(self):
+        wid = self.window_id()
+        old, new = self.reader("s1.v1_2026-12-01_guide.html", "s1.v2_2026-12-20_guide.html", folder=".")
+        other, = self.reader("s1.v1_2026-12-20_something-else.html", folder=".")
+        elsewhere = ct.helper_call("createWindow", url=ct.to_url(str(old)), group="Guides")["windowId"]
+        out = self.cli("open", new, other, "--window", wid, "--group", "Fresh topic")
+        self.assertIn("beside “s1.v1_2026-12-01_guide.html”, another version of this page", out)
+        self.assertIn("group “Fresh topic” (new", out)
+        self.assertEqual(self.groups(elsewhere)["Guides"]["tabs"], 2)     # in the window where the user has it
+        self.assertEqual(self.groups(wid)["Fresh topic"]["tabs"], 1)
+        self.assertIn("still show the tab it did", out)
+
+    def test_13_regroup_moves_the_tab_itself(self):
+        wid = self.window_id()
+        page, = self.reader("s1.v1_2026-12-01_to-move.html", folder=".")
+        tab = ct.helper_call("createWindow", url=self.url("a") + "?home-of-move")["windowId"]
+        tab = ct.helper_call("open", url=ct.to_url(str(page)), windowId=tab, group="Before")["tabId"]
+        self.cli("open", page, "--window", wid, "--group", "After")
+        self.assertEqual(self.group_of(tab), "Before")
+        out = self.cli("open", page, "--window", wid, "--group", "After", "--regroup")
+        self.assertIn("group “After”", out)
+        self.assertEqual(self.group_of(tab), "After")                     # the same tab, not a copy
+        copies = [p for w in ct.helper_call("windows") for p in w["pages"] if p["url"] == ct.to_url(str(page))]
+        self.assertEqual(len(copies), 1)
+
+    def test_14_while_the_user_reads_the_page(self):
+        wid = self.window_id()
+        url = self.url("k")
+        mine = ct.helper_call("open", url=url, windowId=wid, group="Reading", select=True)
+        gid = mine["group"]["id"]
+        r = ct.helper_call("open", url=url, windowId=wid, tabId=mine["tabId"], groupId=gid, looking=True)
+        self.assertEqual((r["action"], r["group"]["id"]), ("added-beside", gid))      # the new render, same group
+        r = ct.helper_call("open", url=url, windowId=wid, group="Asked for", looking=True, regroup=True)
+        self.assertEqual((r["action"], r["tabId"], r["group"]["title"]), ("moved", mine["tabId"], "Asked for"))
+
+    def test_15_no_reuse_adds_the_second_copy_to_the_same_group(self):
+        wid = self.window_id()
+        page, = self.reader("s1.v1_2026-12-01_marked.html", folder=".")
+        ct.helper_call("open", url=ct.to_url(str(page)), windowId=wid, group="Marked")
+        out = self.cli("open", page, "--window", wid, "--group", "Code", "--no-reuse")
+        self.assertIn("1 new tab(s)", out)
+        self.assertEqual(self.groups(wid)["Marked"]["tabs"], 2)
+
+    def test_15b_a_page_opened_by_hand_is_reloaded_not_doubled(self):
+        wid = self.window_id()
+        page, = self.reader("s1.v1_2026-12-01_by-hand.html", folder=".")
+        by_hand = ct.to_url(str(page)).replace("%28", "(").replace("%29", ")")
+        tab = ct.helper_call("open", url=by_hand, windowId=wid, group="By hand")["tabId"]
+        wait_for(lambda: ct.helper_call("tab", tabId=tab)["status"] == "complete", 5)
+        self.assertIn("(claude)", ct.helper_call("tab", tabId=tab)["url"])          # Chrome keeps it as typed
+        out = self.cli("open", page, "--window", wid, "--group", "Code")
+        self.assertIn("1 reloaded in place", out)
+        self.assertEqual(self.groups(wid)["By hand"]["tabs"], 1)
+
+    def test_16_a_group_that_closed_meanwhile(self):
+        wid = self.window_id()
+        r = ct.helper_call("open", url=self.url("a") + "?late", windowId=wid, group="Came back", groupId=99999999)
+        self.assertEqual((r["action"], r["group"]["title"]), ("added", "Came back"))
+
+    def test_17_a_kept_page_does_not_replace_what_the_session_remembers(self):
+        wid = self.window_id()
+        page, = self.reader("s1.v1_2026-12-01_kept.html", folder=".")
+        ct.helper_call("open", url=ct.to_url(str(page)), windowId=wid, group="Kept")
+        memory = lambda s: json.loads((self.dir / "sessions" / f"{s}.json").read_text())["group"]
+        self.cli("open", self.pages / "j.html", "--window", wid, "--group", "Session topic", "--regroup", session="s17")
+        self.cli("open", page, "--window", wid, session="s17")
+        self.assertEqual(memory("s17"), "Session topic")
+        self.cli("open", page, "--window", wid, session="s17b")
+        self.assertEqual(memory("s17b"), "Kept")
+
+    def test_18_list_tabs(self):
+        wid = self.window_id()
+        page, = self.reader("s1.v1_2026-12-01_listed.html", folder=".")
+        ct.helper_call("open", url=ct.to_url(str(page)), windowId=wid, group="On the list")
+        wait_for(lambda: any(p["title"] == "s1.v1_2026-12-01_listed.html" for w in ct.helper_call("windows")
+                             for p in w["pages"]), 5)
+        out = self.cli("list", "--tabs", "--window", wid)
+        lines = [x.strip() for x in out.splitlines()]
+        self.assertEqual(lines[lines.index("[On the list]") + 1], "s1.v1_2026-12-01_listed.html")
+        self.assertIn("(no group)", lines)
+        self.assertNotIn("[Guides]", lines)                               # that one is in another window
+        self.assertNotIn("[On the list]", self.cli("list"))
 
     def test_08_test_browser_never_came_forward(self):
         # Not "focus stayed put": the user may be working while this runs, and their own

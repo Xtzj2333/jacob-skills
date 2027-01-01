@@ -26,6 +26,7 @@ sh "$(ls ~/.claude/plugins/cache/*/chrome-tab/*/skills/chrome-tab/scripts/instal
 chrome-tab open report.html                       # the matching tab group, wherever it is; else a new one
 chrome-tab open report.html --group "mail archive"  # name the topic when the file's folder isn't it
 chrome-tab list                                   # windows by name, with their tab groups
+chrome-tab list --tabs --window "educ"            # ...and the pages in each group, for one window
 chrome-tab open report.html --window "educ"       # a window the user keeps or named (rare)
 chrome-tab open report.html --activate            # ...and bring Chrome forward, showing the page
 chrome-tab open report.html --select              # ...and show it in its window, Chrome left where it is
@@ -35,13 +36,23 @@ chrome-tab where 940163608                        # which window (and group) hol
 chrome-tab move 940163608 --window "FE"           # move a tab for real (helper only)
 ```
 
-Run `chrome-tab --help` for the rest (`--bind`, `--new-window`, `--color`, `--no-reuse`, `--force-reload`, `--version`).
+Run `chrome-tab --help` for the rest (`--regroup`, `--bind`, `--new-window`, `--color`, `--no-reuse`, `--force-reload`, `--version`).
 
 ## Two conventions
 
 **Name windows, not ids.** `chrome-tab list` shows windows by their given name (right-click the tab strip → Name window…). Ask "the *educ* window or *LLM and Culture*?", never quote an id; offer to name an unnamed window (`chrome-tab name`).
 
-**The tool picks the tab group.** The topic is `--group` (or the `--window` name), else this session's earlier group, else the file's project folder or the current folder. A group matching it wins wherever it is; else a new group goes to the window named for the project, else to the home window. Pass `--group` when the folder isn't the topic, reusing a name from `chrome-tab list`. Use `--window` only for a window the user names, `--new-window` only when asked. The output says which group it chose and why.
+**The user's grouping comes first.** The tool picks the group in this order:
+
+1. **The page is already open in a tab group.** Reload it there. It stays in that group and window, even if `--group` or `--window` names another.
+2. **The page is new, but a related page is open in a tab group.** Open it in that group and window, even if `--group` or `--window` names another. Related means an earlier version of the same file (same project and name, ignoring version and date) or a page from the same set (a subfolder of its own inside the reports folder). If related pages are in different groups, follow the newest one.
+3. **Neither.** Use the group that matches the topic. If there is none, make a new group.
+
+File names don't show every connection. Before opening a new page, run `chrome-tab list --tabs`. If the user already has a group for that topic, pass its name with `--group`.
+
+Use `--regroup` to override 1 and 2 only when the user asks for a page to be moved.
+
+For rule 3 the topic is `--group` (or the `--window` name), else this session's earlier group, else the file's project folder or the current folder. A matching group wins wherever it is; a new group goes to the window named for the project, else to the home window. Use `--window` only for a window the user names, `--new-window` only when asked. The output says which group it chose and why.
 
 ## The helper extension (optional)
 
@@ -71,4 +82,4 @@ It reloads that tab in place, unless the user is reading it right now; then the 
 
 - macOS + Google Chrome only.
 - Without the helper, AppleScript asks macOS to raise Chrome on each navigation; a guard puts the user's app back at once (fastest with PyObjC, which `doctor` explains). The output says whether Chrome came forward.
-- Reuse looks only in the target window: a copy dragged elsewhere won't be refreshed.
+- A copy that is in no tab group is refreshed only if it is in the target window.

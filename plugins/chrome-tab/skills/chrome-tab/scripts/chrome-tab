@@ -30,12 +30,15 @@ and label windows itself. No opaque window ids in conversation.
 
 Usage
 -----
-  chrome-tab list [--json]
-      Show every Chrome window: given name, tab count, active tab title.
+  chrome-tab list [--tabs] [--window NAME] [--json]
+      Show every Chrome window: given name, tab count, active tab title, tab groups.
+      --tabs also shows the pages in each group.
 
   chrome-tab open <url-or-path>... [options]
       --window NAME    target the window with this given name
-      --group NAME     put it in the tab group NAME in that window (needs the helper)
+      --group NAME     the tab group for a page that has no place yet (needs the helper)
+      --regroup        move the page to --group/--window even if the user has it, or a
+                       related page, in another group — only when they ask
       --new-window     make a fresh window (named via --window) — only when asked
       --activate       bring Chrome forward and show the page (default: stay out
                        of your way)
@@ -79,7 +82,12 @@ session that invented a topic name opened a brand-new window. The page goes to t
 home window instead and the tool says so. Only --new-window creates a window,
 plus the home window itself on the rare run when it isn't open.
 
-With the helper running, every page lands in a tab group (0.4.0). The topic comes from
+The user's own grouping comes first (0.7.0, needs the helper). A page that is open in a tab
+group is reloaded there and stays; a new page joins the group of a related one, which means
+another version of the same file or a page of the same set. That holds whatever --group or
+--window says; --regroup and --new-window are the ways around it.
+
+With the helper running, every other page lands in a tab group too (0.4.0). The topic comes from
 --group, else the --window name given on this call, else the group this session used
 before, else the file's project folder, else the current folder. It is matched loosely
 against the groups in every window ("mail archive" → "Mail archive", "Furniture" →
@@ -110,7 +118,7 @@ SESSION_ID = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get(
 
 CHROME_BID = "com.google.Chrome"
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 # A PATH entry written by install.sh from a plugin cache starts with this line.
 LAUNCHER_MARK = "chrome-tab launcher (written by install.sh)"
@@ -990,6 +998,108 @@ def project_of(target, home=None):
     return name if name.lower() not in GENERIC_FOLDERS else None
 
 
+# --- the user's own grouping (0.7.0)
+#
+# A page the user put in a group was put there for a reason, so it stays, and pages that
+# belong with it join it. Until 0.7.0 refreshing an open page also moved its tab into
+# whatever group the caller named; twice that emptied a group the user had made, and Chrome
+# deletes an empty group (1 Jan 2027).
+
+REPORTS_FOLDER = re.compile(r"^reports(\s*[\(\[][^\)\]]*[\)\]])?$", re.I)
+WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+(?=/)")
+NAME_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+NAME_VERSION = re.compile(r"(?<![^\W_])(?:s(\d+)\.)?v(\d+(?:\.\d+)*)(?![^\W_])", re.I)
+NAME_STATE = re.compile(r"(?<![^\W_])(?:archive|proposed)(?![^\W_])", re.I)
+
+
+def plain_name(name):
+    """A file or folder name without its version, date and ARCHIVE/PROPOSED mark."""
+    for pattern in (NAME_DATE, NAME_VERSION, NAME_STATE):
+        name = pattern.sub(" ", name)
+    return re.sub(r"[\W_]+", "-", name.lower()).strip("-")
+
+
+def newness(name):
+    """(date, version) read from a name; sorts older first."""
+    dates = NAME_DATE.findall(name)
+    v = NAME_VERSION.search(name)
+    version = (int(v.group(1) or 0), *map(int, v.group(2).split("."))) if v else ()
+    return (dates[-1] if dates else "", version)
+
+
+def page_family(url):
+    """(key, newness, path): pages with equal keys belong together.
+
+    A file's key is its project and its plain name, so versions match. A file in a subfolder
+    of a reports folder is one page of a set; its key is that subfolder's plain name, so the
+    pages of a set match each other and the set's earlier versions. The reports folder itself
+    is not a set: a project keeps every topic there. A git worktree counts as its project.
+    A web page matches only itself (its address, whatever the #fragment).
+    """
+    address = url.split("#", 1)[0]
+    if not address.startswith("file://"):
+        return ("web", address), ("", ()), address
+    path = WORKTREE.sub("", urllib.parse.unquote(address[7:].split("?", 1)[0]))
+    *folders, name = path.split("/")
+    stem = name.rsplit(".", 1)[0] or name
+    at = max((i for i, f in enumerate(folders) if REPORTS_FOLDER.match(f)), default=None)
+    if at is not None and at + 1 < len(folders):
+        folder = folders[at + 1]
+        return ("set", "/".join(folders[:at]), plain_name(folder) or folder), newness(folder), path
+    project = "/".join(folders if at is None else folders[:at])
+    return ("file", project, plain_name(stem) or name), newness(stem), path
+
+
+def same_page(tab_url, url):
+    """An open copy counts even after an in-page link added a #fragment to its address.
+
+    A file the user opened by hand can be written "(x)" where chrome-tab writes "%28x%29".
+    background.js has the same rule (sameUrl).
+    """
+    (a, _, spot), (b, _, wanted) = tab_url.partition("#"), url.partition("#")
+    if a.startswith("file://") and b.startswith("file://"):
+        a, b = urllib.parse.unquote(a), urllib.parse.unquote(b)
+    return a == b and (not wanted or spot == wanted)
+
+
+def standing_place(url, ext_windows, prefer=(), reuse=True):
+    """Where the user's own grouping puts `url`, or None.
+
+    1. The page is open in a tab group: that tab, in that group ("open").
+    2. A related page is: the same group, for a new tab ("related"). With related pages in
+       several groups, the same page counts first, then the newest, then the last opened.
+
+    `ext_windows` is the helper's window list with its "pages"; windows in `prefer` (ids) win
+    when the page itself is open in several groups. Claude-in-Chrome's groups never count.
+    """
+    key, _, path = page_family(url)
+    order = {str(w): i for i, w in enumerate(prefer)}
+    copies, related = [], []
+    for w in ext_windows or []:
+        if w.get("incognito"):
+            continue
+        groups = {g["id"]: g.get("title") or "" for g in w.get("groups") or []}
+        for page in w.get("pages") or []:
+            title = groups.get(page.get("groupId"))
+            if title is None or CIC_GROUP.match(title):
+                continue
+            place = {"window_id": str(w["id"]), "group_id": page["groupId"], "group": title}
+            if reuse and same_page(page["url"], url):
+                copies.append((order.get(str(w["id"]), len(order)),
+                               dict(place, kind="open", tab_id=page["id"], beside=None, why=None)))
+                continue
+            k, new, p = page_family(page["url"])
+            if k == key:
+                why = ("the same page" if p == path else
+                       "a page of the same set" if k[0] == "set" else "another version of this page")
+                name = p.rsplit("/", 1)[-1] if k[0] != "web" else page.get("title") or p
+                related.append(((p == path, new, page["id"]),
+                                dict(place, kind="related", tab_id=None, beside=name, why=why)))
+    if copies:
+        return min(copies, key=lambda c: c[0])[1]
+    return max(related, key=lambda r: r[0])[1] if related else None
+
+
 def topic_name(explicit, remembered, wanted, fell_back, targets, cwd=None):
     """(topic, where it came from).
 
@@ -1081,6 +1191,23 @@ def plan_placement(windows, ext, wanted, explicit_group, binding, targets, home,
 # ----------------------------------------------------------------- subcommands
 
 
+def tab_lines(groups, pages):
+    """`list --tabs`: each group with its pages, in the order of the tab strip."""
+    titles = {g["id"]: f"[{g['title'] or 'group without a name'}]" for g in groups}
+    lines, last = [], object()
+    for p in pages:
+        gid = p["groupId"] if p["groupId"] in titles else None
+        if gid != last:
+            lines.append(titles.get(gid, "(no group)"))
+            last = gid
+        address = p["url"].split("#", 1)[0]
+        name = urllib.parse.unquote(address.rsplit("/", 1)[-1]) if address.startswith("file://") else ""
+        title = " ".join((p["title"] or address).split())
+        title = title if len(title) <= 70 else title[:69] + "…"
+        lines.append(f"  {title}" + (f"  ({name})" if name and name != title else ""))
+    return lines
+
+
 def cmd_list(args):
     host = helper_host()
     windows = list_windows(host.get("chrome_pid") if host else None)
@@ -1090,9 +1217,16 @@ def cmd_list(args):
             ext = {str(w["id"]): w for w in (helper_call("windows") or [])}
         except HelperError:
             ext = {}
+    if args.window:
+        only = resolve_window(args.window, windows, titles=False)
+        if not only:
+            die(f"no window named “{args.window}” is open (names: chrome-tab list)")
+        windows = [only]
     if args.json:
         for w in windows:
             w["groups"] = ext.get(w["id"], {}).get("groups") if host else None
+            if args.tabs:
+                w["pages"] = ext.get(w["id"], {}).get("pages") if host else None
         print(json.dumps(windows, indent=2))
         return
     if not windows:
@@ -1110,11 +1244,17 @@ def cmd_list(args):
         title = w["title"][:46]
         print(f"{w['index']:>2}  {given.ljust(name_w)}  {w['tabs']:>4}  {title}{mini}{mark}")
         groups = ext.get(w["id"], {}).get("groups") or []
-        if groups:
+        pages = ext.get(w["id"], {}).get("pages")
+        if args.tabs and pages is not None:
+            for line in tab_lines(groups, pages):
+                print(f"      {line}")
+        elif groups:
             print(f"{'':>2}  {'':{name_w}}        groups: " + ", ".join(
                 f"{g['title'] or '(untitled)'} ({g['tabs']})" for g in groups))
     if not host:
         print("\n(tab groups aren't shown: the chrome-tab helper isn't running — chrome-tab helper status)")
+    elif args.tabs and not any("pages" in w for w in ext.values()):
+        print("\n(pages aren't shown: the loaded helper extension is older — run: chrome-tab helper install)")
     unnamed = [w for w in windows if not w["given_name"]]
     if unnamed:
         print(
@@ -1634,6 +1774,35 @@ def check_switch(reply, select):
     return reply.get("showing") != reply.get("showingBefore")
 
 
+def window_label(w):
+    return w["given_name"] or f"window {w['id']}"
+
+
+def what_happened(actions):
+    """"1 new tab(s) + 2 reloaded in place" for a list of the helper's actions."""
+    words = (("added", "new tab(s)"), ("reused", "reloaded in place"),
+             ("moved", "moved, without a reload because you're reading it"),
+             ("added-beside", "opened in a new tab behind the one you're reading"))
+    return " + ".join(f"{actions.count(a)} {text}" for a, text in words if a in actions)
+
+
+def stay_batches(stays):
+    """Pages that stayed put or joined a related page, one entry per group and reason."""
+    out = {}
+    for _, action, _, w, place in stays:
+        key = (w["id"], place["group_id"], place["kind"], place["why"])
+        out.setdefault(key, (w, place, []))[2].append(action)
+    return list(out.values())
+
+
+def bring_here(url, window_id, ext):
+    """--regroup: if the page is open in another window only, move that tab over."""
+    copies = [(str(w["id"]), p["id"]) for w in ext or [] if not w.get("incognito")
+              for p in w.get("pages") or [] if same_page(p["url"], url)]
+    if copies and all(wid != window_id for wid, _ in copies):
+        helper_call("move", timeout=5, tabId=copies[0][1], windowId=int(window_id))
+
+
 FOCUS_LOG = Path.home() / ".claude" / "chrome-tab-focus.log"
 
 
@@ -1674,12 +1843,30 @@ def cmd_open(args):
             ext = helper_call("windows") or []
         except HelperError as e:
             notes.append(f"the helper didn't answer ({e}), so AppleScript was used")
-    plan = plan_placement(windows, ext, wanted_name, args.group, binding, args.targets,
+    # The user's own grouping comes first: a page they grouped stays where it is, and a page
+    # related to one they grouped joins it. Only the rest are placed by topic.
+    placed = []                         # (url, standing place)
+    if ext is not None and not (args.regroup or args.new_window):
+        if any("pages" in w for w in ext):
+            named = resolve_window(wanted_name, windows, titles=False) if wanted_name else None
+            for u in urls:
+                place = standing_place(u, ext, [named["id"]] if named else [], not args.no_reuse)
+                if place:
+                    placed.append((u, place))
+        else:
+            notes.append("the loaded helper extension is older than this chrome-tab, so pages can't be "
+                         "kept in the groups the user chose — run: chrome-tab helper install")
+    kept = {u for u, _ in placed}
+    loose = [(t, u) for t, u in zip(args.targets, urls) if u not in kept]
+    urls = [u for _, u in loose]
+    plan = plan_placement(windows, ext, wanted_name, args.group, binding, [t for t, _ in loose],
                           home_window_name(), args.new_window)
     target, create_name, fell_back = plan["window"], plan["create_name"], plan["fell_back"]
     group = plan["group"]
+    if not urls:                        # every page has a place of its own
+        target, create_name, fell_back, group = None, None, False, None
     bridge = ext is not None and (target is None or any(str(w["id"]) == target["id"] for w in ext))
-    if ext is not None and not bridge:
+    if urls and ext is not None and not bridge:
         notes.append("the helper can't see that window (another Chrome profile?), "
                      "so it was opened by AppleScript")
         group = None
@@ -1689,9 +1876,35 @@ def cmd_open(args):
 
     created = False
     results = []                        # (url, action, group-info or None)
+    stays = []                          # (url, action, group-info, window, standing place)
+    touched = []                        # windows a page was put in: (window, was it minimized)
     was_minimized = looking = used_applescript = False
+
+    def reading(w):
+        """Is the user looking at this window right now? It decides one thing only: whether
+        an open copy may be reloaded under them (never which tab a window shows)."""
+        return (chrome_is_front and w["id"] == visible_front and not w["minimized"]
+                and not args.activate)
+
     with guard:
-        if target is None:
+        for u, place in placed:
+            w = next((w for w in windows if w["id"] == place["window_id"]),
+                     {"id": place["window_id"], "given_name": "", "index": 0, "title": "", "tabs": 1,
+                      "minimized": False})
+            try:
+                r = helper_call("open", timeout=15, url=u, windowId=int(w["id"]), group=place["group"] or None,
+                                groupId=place["group_id"], tabId=place["tab_id"],
+                                reuse=place["kind"] == "open", looking=reading(w),
+                                forceReload=args.force_reload, select=select)
+            except HelperError as e:
+                die(f"the helper couldn't open {u} in the group “{place['group']}” ({e})")
+            if not r:
+                die(f"the helper stopped answering before {u} was opened — try again")
+            stays.append((u, r["action"], r.get("group"), w, place))
+            switched.append(check_switch(r, select))
+            touched.append((w, bool(w["minimized"])))
+
+        if urls and target is None:
             wid = None
             if bridge:
                 try:
@@ -1712,19 +1925,21 @@ def cmd_open(args):
                       "minimized": False}
             urls = urls[1:]
 
-        was_minimized = bool(target.get("minimized"))
-        # `looking` decides one thing only: whether an open copy of this page may be
-        # reloaded under the user. Selection is not a function of where they are —
-        # since 0.5.0 a page never takes over a window's tab strip unless asked.
-        looking = (chrome_is_front and target["id"] == visible_front
-                   and not was_minimized and not args.activate)
+        if target is not None:
+            was_minimized = bool(target.get("minimized"))
+            looking = reading(target)
+            touched.append((target, was_minimized))
+        else:
+            target = stays[-1][3]       # nothing left to place: the closing steps use this window
         for u in urls:
             if bridge:
                 try:
+                    if args.regroup and not args.no_reuse:   # asked for a move: take the open tab along
+                        bring_here(u, target["id"], ext)
                     r = helper_call("open", timeout=15, url=u, windowId=int(target["id"]),
                                     group=group, color=args.color, reuse=not args.no_reuse,
                                     looking=looking, forceReload=args.force_reload,
-                                    select=select)
+                                    select=select, regroup=args.regroup)
                     if r:
                         results.append((u, r["action"], r.get("group")))
                         switched.append(check_switch(r, select))
@@ -1746,7 +1961,7 @@ def cmd_open(args):
             results.append((u, place_tab(target["id"], u, looking, select, args), None))
             used_applescript = True
 
-        navigated = created or any(a in ("added", "added-beside") for _, a, _ in results)
+        navigated = created or any(r[1] in ("added", "added-beside") for r in results + stays)
         if navigated and not args.activate:
             if used_applescript:
                 # AppleScript's `set URL` shows the window, which raises it inside Chrome
@@ -1757,12 +1972,14 @@ def cmd_open(args):
                     osa(MINIMIZE_SCRIPT, target["id"])
             else:
                 # The extension adds tabs in the background; check rather than assume.
-                settle_after_helper(visible_front, target, was_minimized, chrome_pid)
+                for w, mini in touched or [(target, was_minimized)]:
+                    settle_after_helper(visible_front, w, mini, chrome_pid)
         # Reloads never activate Chrome (measured), so don't make them wait.
         guard.done(tail=None if navigated else 0)
 
     # The delayed second show can reorder windows again; check once more.
-    if navigated and not args.activate and visible_front and visible_front != target["id"]:
+    if navigated and not args.activate and visible_front and \
+            any(w["id"] != visible_front for w, _ in touched):
         now = list_windows(chrome_pid)
         front_now = next((w["id"] for w in now if not w["minimized"]), None)
         if front_now and front_now != visible_front:
@@ -1775,7 +1992,18 @@ def cmd_open(args):
         osa(ACTIVATE_SCRIPT, target["id"])
 
     # --- report ------------------------------------------------------------
-    label = target["given_name"] or f"window {target['id']}"
+    label = window_label(target)
+    for w, place, actions in stay_batches(stays):
+        name = f"“{place['group']}”" if place["group"] else "without a name"
+        print(f"✓ {what_happened(actions)} in Chrome window “{window_label(w)}”, group {name}")
+        asked = args.group and args.group.strip()
+        instead = (f", not “{asked}”" if asked and group_score(asked, place["group"]) != 2 else "")
+        if place["kind"] == "open":
+            print(f"  (left in the group it was in{instead})")
+        else:
+            print(f"  (beside “{place['beside']}”, {place['why']}{instead})")
+        if instead:
+            print("  (--regroup moves a page; only when the user asks for that)")
     groups = [g for _, _, g in results if g]
     where = f"Chrome window “{label}”"
     if groups:
@@ -1789,23 +2017,18 @@ def cmd_open(args):
         print(f"no window named “{wanted_name}” is open, so this went to the home window "
               f"“{label}” (a new window only with --new-window; names: chrome-tab list)")
     if created:
-        print(f"✓ created {where} · {len(args.targets)} tab(s)")
-    n = lambda kind: sum(1 for _, a, _ in results if a == kind)
-    bits = []
-    if n("added"):
-        bits.append(f"{n('added')} new tab(s)")
-    if n("reused"):
-        bits.append(f"{n('reused')} reloaded in place")
-    if n("added-beside"):
-        bits.append(f"{n('added-beside')} opened in a new tab behind the one you're reading")
-    if bits or not created:
-        print(f"✓ {' + '.join(bits) or 'nothing to do'} in {where}")
+        print(f"✓ created {where} · {len(loose)} tab(s)")
+    done = what_happened([a for _, a, _ in results])
+    if results and (done or not created):
+        print(f"✓ {done or 'nothing to do'} in {where}")
+    n = lambda kind: sum(1 for r in results + stays if r[1] == kind)
     if n("added-beside"):
         print("  (left your open copy untouched — pass --force-reload to override)")
     if select:
         print("  (brought forward and shown, as asked)" if args.activate
               else "  (shown in its window, as asked — --select)")
-    elif n("added") or n("added-beside") or n("reused"):
+    elif n("added") or n("added-beside") or n("reused") or n("moved"):
+        shown = list(dict.fromkeys([window_label(r[3]) for r in stays] + ([label] if results else [])))
         measured = [x for x in switched if x is not None]
         if any(measured):
             # The window changed what it was showing without being asked. Measured,
@@ -1815,11 +2038,12 @@ def cmd_open(args):
             try:
                 with FOCUS_LOG.open("a") as fh:
                     fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  tab-switch  a page took over "
-                             f"the shown tab of “{label}” without --select\n")
+                             f"the shown tab of “{'” or “'.join(shown)}” without --select\n")
             except Exception:
                 pass
         elif measured:
-            print(f"  (in the background — “{label}” still shows the tab it did)")
+            print(f"  (in the background — “{'” and “'.join(shown)}” still "
+                  f"show{'s' if len(shown) == 1 else ''} the tab it did)")
         elif used_applescript:
             # AppleScript selects the tab it makes; place_tab put theirs straight back.
             print("  (in the background — the tab that window showed was put straight back)")
@@ -1837,7 +2061,11 @@ def cmd_open(args):
             print(f"  (new group, named from {src}; other groups in this window: {others} — "
                   f"re-run with --group to use one of those instead)")
         write_binding(label, g["title"])
-    if was_minimized:
+    elif stays and not results and not binding.get("group") and stays[-1][4]["group"]:
+        # A page that stayed put says little about where the session's other pages belong, so
+        # it only fills an empty memory.
+        write_binding(window_label(stays[-1][3]), stays[-1][4]["group"])
+    if was_minimized or any(mini for _, mini in touched):
         print("  note: that window is minimized — the tab is there when you restore it.")
     for note in notes:
         print(f"  note: {note}")
@@ -2024,12 +2252,17 @@ def main():
 
     pl = sub.add_parser("list", help="list Chrome windows by name")
     pl.add_argument("--json", action="store_true")
+    pl.add_argument("--tabs", action="store_true", help="also show the pages in each tab group (needs the helper)")
+    pl.add_argument("--window", "-w", help="only this window")
     pl.set_defaults(func=cmd_list)
 
     po = sub.add_parser("open", help="open url(s)/file(s) in a chosen window")
     po.add_argument("targets", nargs="+")
     po.add_argument("--window", "-w", help="target window given-name (or #index)")
-    po.add_argument("--group", "-g", help="tab group to put it in (needs the helper)")
+    po.add_argument("--group", "-g", help="tab group for a page that has no place yet (needs the helper)")
+    po.add_argument("--regroup", action="store_true",
+                    help="move the page to --group/--window even if the user has it, or a related page, "
+                         "in another group — only when the user asks")
     po.add_argument("--color", choices=["grey", "blue", "red", "yellow", "green", "pink", "purple",
                                         "cyan", "orange"], help="colour for a new group")
     po.add_argument("--new-window", action="store_true",

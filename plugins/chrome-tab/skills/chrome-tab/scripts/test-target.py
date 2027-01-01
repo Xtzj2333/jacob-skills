@@ -14,7 +14,9 @@ in the home window. These tests pin that rule with the user's real group names a
     session's earlier group, the file's project folder, the current folder;
   * placement: follow a matching group into its window; else the home window, new group;
     an explicit --window keeps the page in that window; --new-window still works;
-  * without the helper (no groups): the 0.2.0 behaviour, window only.
+  * without the helper (no groups): the 0.2.0 behaviour, window only;
+  * the user's grouping comes first (0.7.0): a grouped page stays in its group, and a new
+    version of it, or another page of its set, joins that group.
 
 Pure logic: nothing here talks to Chrome.
 Run:  python3 scripts/test-target.py
@@ -219,6 +221,183 @@ class Placement(unittest.TestCase):
         self.assertEqual((p["window"]["given_name"], p["group"]), ("FE", None))
         p = self.plan(ext=None, windows=[], home=HOME)
         self.assertEqual((p["window"], p["create_name"]), (None, HOME))
+
+
+# ---------------------------------------------------------------- the user's grouping (0.7.0)
+#
+# 1 Jan 2027: the user kept two comparison readers in groups of their own. Sessions that
+# refreshed them with `--group "Code"` pulled the tabs out, and Chrome deletes a group whose
+# last tab leaves. The pages of a reader link to each other, so the tab had also moved on to
+# another page of the same set. Folder and file names below have the shape of the real ones.
+
+LAB = Path.home() / "Claude/Lab/Paper"
+TREE_A = LAB / ".claude/worktrees/streamline-2026-12-30"
+TREE_B = LAB / ".claude/worktrees/all-studies-2026-12-31"
+SET_1 = "reports (claude)/s1.v5_2026-12-31_side-by-side"
+SET_23 = "reports (claude)/s1.v5_2026-12-31_side-by-side-studies-2-3"
+
+
+def u(path, frag=""):
+    return ct.to_url(str(path)) + frag
+
+
+def chrome(*wins_):
+    """ext-style windows from (id, {group title or None: [(tab id, url), ...]})."""
+    out, gid = [], 100
+    for wid, groups in wins_:
+        w = {"id": wid, "incognito": False, "groups": [], "pages": []}
+        for title, pages in groups.items():
+            g = -1
+            if title is not None:
+                gid += 1
+                g = gid
+                w["groups"].append({"id": g, "title": title, "color": "blue", "tabs": len(pages)})
+            for tid, url in pages:
+                w["pages"].append({"id": tid, "url": url, "title": f"tab {tid}", "groupId": g, "active": False})
+        out.append(w)
+    return out
+
+
+class Family(unittest.TestCase):
+    """What counts as an earlier version of a page, or a page of the same set."""
+
+    def same(self, a, b):
+        return ct.page_family(u(a))[0] == ct.page_family(u(b))[0]
+
+    def test_versions_of_one_file(self):
+        r = LAB / "reports (claude)"
+        self.assertTrue(self.same(r / "s1.v2_2026-09-22_pickup-guide.html", r / "s1.v3_2026-10-01_pickup-guide.html"))
+        self.assertTrue(self.same(r / "s1.v2_2026-09-22_pickup-guide.html", r / "s2.v1_2026-10-01_pickup-guide.pdf"))
+        self.assertTrue(self.same(LAB / "manuscript/draft_v5.pdf", LAB / "manuscript/draft_v6_PROPOSED.pdf"))
+        self.assertTrue(self.same(r / "reply_chat-substitute.html", r / "reply_chat-substitute_ARCHIVE.html"))
+
+    def test_a_worktree_is_the_same_project(self):
+        self.assertTrue(self.same(TREE_A / "reports (claude)/s1.v5_2026-12-30_code-map.html",
+                                  LAB / "reports (claude)/s1.v6_2027-01-02_code-map.html"))
+
+    def test_different_files_stay_apart(self):
+        r = LAB / "reports (claude)"
+        self.assertFalse(self.same(r / "s1.v5_2026-12-30_code-map.html", r / "s1.v5_2026-12-30_code-map-notes.html"))
+        self.assertFalse(self.same(r / "s1.v5_2026-12-30_code-map.html", r / "s1.v5_2026-12-30_figure.html"))
+        # the same name in another project is another page
+        self.assertFalse(self.same(LAB / "reports (claude)/literature-reading-guide.html",
+                                   LAB.parent / "Other/reports (claude)/literature-reading-guide.html"))
+        # names that are nothing but a version and a date don't all match each other
+        self.assertFalse(self.same(r / "2026-12-30.html", r / "s1.v2_2026-12-31.html"))
+
+    def test_names_that_are_not_english(self):
+        r = LAB / "reports (claude)"
+        self.assertFalse(self.same(r / "搬家清单.html", r / "读书笔记.html"))
+        self.assertTrue(self.same(r / "s1.v1_2026-12-30_搬家清单.html", r / "s1.v2_2026-12-31_搬家清单.html"))
+
+    def test_pages_of_one_set(self):
+        self.assertTrue(self.same(TREE_A / SET_1 / "11_prepare-the-data.html", TREE_A / SET_1 / "12_table-1.html"))
+        self.assertTrue(self.same(TREE_A / SET_1 / "11_prepare-the-data.html", TREE_B / SET_1 / "13_figure.html"))
+        self.assertTrue(self.same(TREE_A / SET_1 / "12_table-1.html",
+                                  LAB / "reports (claude)/s1.v6_2027-01-03_side-by-side/12_table-1.html"))
+
+    def test_two_sets_with_the_same_page_names_stay_apart(self):
+        self.assertFalse(self.same(TREE_A / SET_1 / "00_start-here.html", TREE_B / SET_23 / "00_start-here.html"))
+
+    def test_the_reports_folder_itself_is_not_a_set(self):
+        self.assertFalse(self.same(LAB / "reports (claude)/a.html", LAB / "reports (claude)/b.html"))
+        self.assertFalse(self.same(LAB / "reports (Codex)/a.html", LAB / "reports (Codex)/b.html"))
+
+    def test_web_pages_match_only_themselves(self):
+        f = ct.page_family
+        self.assertEqual(f("https://x.org/a.pdf#page=3")[0], f("https://x.org/a.pdf")[0])
+        self.assertNotEqual(f("https://x.org/a?tab=1")[0], f("https://x.org/a?tab=2")[0])
+
+    def test_newer_sorts_last(self):
+        n = lambda name: ct.page_family(u(LAB / "reports (claude)" / name))[1]
+        self.assertLess(n("s1.v2_2026-09-22_x.html"), n("s1.v3_2026-09-22_x.html"))
+        self.assertLess(n("s1.v10_2026-09-22_x.html"), n("s2.v1_2026-09-22_x.html"))
+        self.assertLess(n("s1.v9_2026-09-22_x.html"), n("s1.v10_2026-09-22_x.html"))
+        self.assertLess(n("s1.v9_2026-09-22_x.html"), n("s1.v1_2026-10-22_x.html"))
+
+
+class UsersGrouping(unittest.TestCase):
+    """Rules 1 and 2: a grouped page stays; a related new page joins it."""
+
+    READER = TREE_A / SET_1
+    EXT = chrome(
+        (1, {"Code": [(11, u(TREE_A / "reports (claude)/s1.v5_2026-12-30_code-map.html"))],
+             "P1 Code": [(12, u(TREE_A / SET_1 / "12_table-1.html"))],
+             "P2 Code": [(13, u(TREE_B / "reports (claude)/all-studies_chat-substitute.html")),
+                         (14, u(TREE_B / SET_23 / "00_start-here.html"))],
+             None: [(15, u(LAB / "reports (claude)/loose.html"))]}),
+        (2, {"Claude": [(21, u(LAB / "reports (claude)/browsing.html"))],
+             "Papers": [(22, "https://x.org/a.pdf#page=3")]}))
+
+    def place(self, url, ext=None, **k):
+        return ct.standing_place(url, ext or self.EXT, **k)
+
+    def test_an_open_page_stays_in_its_group(self):
+        p = self.place(u(TREE_B / SET_23 / "00_start-here.html"))
+        self.assertEqual((p["kind"], p["group"], p["window_id"], p["tab_id"]), ("open", "P2 Code", "1", 14))
+
+    def test_the_reader_was_clicked_through_to_another_page(self):
+        # what happened: the tab showed 12_table-1, a session re-opened 11_prepare-the-data
+        p = self.place(u(self.READER / "11_prepare-the-data.html"))
+        self.assertEqual((p["kind"], p["group"], p["tab_id"]), ("related", "P1 Code", None))
+        self.assertEqual(p["beside"], "12_table-1.html")
+        self.assertEqual(p["why"], "a page of the same set")
+
+    def test_a_new_version_joins_the_earlier_one(self):
+        p = self.place(u(LAB / "reports (claude)/s1.v6_2027-01-02_code-map.html"))
+        self.assertEqual((p["kind"], p["group"], p["why"]), ("related", "Code", "another version of this page"))
+
+    def test_a_page_opened_by_hand_is_the_same_page(self):
+        page = u(LAB / "reports (claude)/by-hand.html")
+        by_hand = page.replace("%28", "(").replace("%29", ")")
+        self.assertNotEqual(page, by_hand)
+        p = self.place(page, chrome((1, {"Mine": [(7, by_hand + "#part-2")]})))
+        self.assertEqual((p["kind"], p["tab_id"]), ("open", 7))
+        self.assertTrue(ct.same_page("https://x.org/a#b", "https://x.org/a"))
+        self.assertFalse(ct.same_page("https://x.org/a", "https://x.org/a#b"))
+        self.assertFalse(ct.same_page("https://x.org/a%28", "https://x.org/a("))      # a server may care
+
+    def test_an_unrelated_page_has_no_standing_place(self):
+        self.assertIsNone(self.place(u(TREE_A / "reports (claude)/s1.v5_2026-12-31_figure-axis.html")))
+
+    def test_an_ungrouped_page_has_no_standing_place(self):
+        self.assertIsNone(self.place(u(LAB / "reports (claude)/loose.html")))
+
+    def test_claude_in_chrome_groups_hold_nothing(self):
+        self.assertIsNone(self.place(u(LAB / "reports (claude)/browsing.html")))
+
+    def test_incognito_windows_are_left_out(self):
+        ext = [dict(w, incognito=True) for w in self.EXT]
+        self.assertIsNone(self.place(u(self.READER / "12_table-1.html"), ext))
+
+    def test_a_second_copy_goes_beside_the_first(self):
+        p = self.place(u(self.READER / "12_table-1.html"), reuse=False)      # --no-reuse
+        self.assertEqual((p["kind"], p["group"], p["why"]), ("related", "P1 Code", "the same page"))
+
+    def test_another_spot_on_an_open_page_goes_beside_it(self):
+        p = self.place("https://x.org/a.pdf#page=9")
+        self.assertEqual((p["kind"], p["group"], p["window_id"]), ("related", "Papers", "2"))
+
+    def test_related_pages_in_two_groups_follow_the_newest(self):
+        r = LAB / "reports (claude)"
+        ext = chrome((1, {"New": [(1, u(r / "s1.v3_2026-10-01_guide.html"))],
+                          "Old": [(9, u(r / "s1.v2_2026-09-22_guide.html"))]}))
+        self.assertEqual(self.place(u(r / "s1.v4_2026-11-01_guide.html"), ext)["group"], "New")
+
+    def test_the_same_page_in_two_groups_prefers_the_named_window(self):
+        page = u(LAB / "reports (claude)/x.html")
+        ext = chrome((1, {"A": [(1, page)]}), (2, {"B": [(2, page)]}))
+        self.assertEqual(self.place(page, ext)["group"], "A")
+        self.assertEqual(self.place(page, ext, prefer=["2"])["group"], "B")
+
+    def test_a_group_without_a_name_counts(self):
+        ext = chrome((1, {"": [(1, u(self.READER / "12_table-1.html"))]}))
+        p = self.place(u(self.READER / "12_table-1.html"), ext)
+        self.assertEqual((p["kind"], p["group"], p["group_id"]), ("open", "", 101))
+
+    def test_a_helper_that_does_not_list_pages(self):
+        ext = [{k: v for k, v in w.items() if k != "pages"} for w in self.EXT]
+        self.assertIsNone(self.place(u(self.READER / "12_table-1.html"), ext))
 
 
 class ResolveWindow(unittest.TestCase):

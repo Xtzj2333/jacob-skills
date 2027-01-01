@@ -58,10 +58,25 @@ async function onRequest(msg) {
   }
 }
 
-// Same rule as chrome-tab's AppleScript path: an open copy counts even after an in-page
-// link added a #fragment to its address.
+// An open copy counts even after an in-page link added a #fragment to its address. A file the
+// user opened by hand can be written "(x)" where chrome-tab writes "%28x%29". chrome-tab has
+// the same rule (same_page).
 function sameUrl(tabUrl, url) {
-  return tabUrl === url || tabUrl.startsWith(url + "#");
+  const split = (u) => {
+    const at = u.indexOf("#");
+    return at < 0 ? [u, ""] : [u.slice(0, at), u.slice(at + 1)];
+  };
+  const plain = (u) => {
+    if (!u.startsWith("file://")) return u;
+    try {
+      return decodeURIComponent(u);
+    } catch (e) {
+      return u; // a stray % in the name
+    }
+  };
+  const [a, spot] = split(tabUrl);
+  const [b, wanted] = split(url);
+  return plain(a) === plain(b) && (!wanted || spot === wanted);
 }
 
 function colorFor(title) {
@@ -94,6 +109,19 @@ async function putInGroup(tabId, windowId, title, color) {
   return describeGroup(made, true);
 }
 
+// Put a tab into one exact group, known by id: names can repeat, or be empty.
+async function joinGroup(tabId, groupId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (tab.groupId !== groupId) await chrome.tabs.group({ groupId, tabIds: [tabId] });
+  return describeGroup(await chrome.tabGroups.get(groupId), false);
+}
+
+// A data: address can be megabytes; the caller only compares addresses.
+function addressOf(t) {
+  const url = t.url || t.pendingUrl || "";
+  return url.startsWith("data:") ? url.slice(0, 64) : url;
+}
+
 const HANDLERS = {
   async ping() {
     return { version: VERSION, extensionId: chrome.runtime.id };
@@ -117,6 +145,15 @@ const HANDLERS = {
           ...describeGroup(g, false),
           tabs: w.tabs.filter((t) => t.groupId === g.id).length,
         })),
+      // 0.7.0: which page sits in which group, so that chrome-tab can leave a page where the
+      // user put it. Titles and addresses only; nothing here reads a page.
+      pages: w.tabs.map((t) => ({
+        id: t.id,
+        url: addressOf(t),
+        title: t.title || "",
+        groupId: t.groupId,
+        active: t.active,
+      })),
     }));
   },
 
@@ -134,23 +171,36 @@ const HANDLERS = {
   //
   // The reply reports which tab the window showed before and after, so the caller can say
   // "nothing switched" as a measurement instead of a promise.
-  async open({ url, windowId, group, color, reuse = true, looking = false, forceReload = false, select = false }) {
+  //
+  // The user's grouping comes first (0.7.0). `tabId` names the open copy to refresh and
+  // `groupId` the exact group it is in: a refreshed tab stays there, and a new tab joins it.
+  // `group`, a title, is for pages with no such place. `regroup` is the user asking for a
+  // page to be moved: even the copy they are reading then moves, without a reload.
+  async open({ url, windowId, group, color, reuse = true, looking = false, forceReload = false, select = false,
+               tabId = null, groupId = null, regroup = false }) {
     if (!url) throw new Error("open: url is required");
     const win = await chrome.windows.get(windowId, { populate: true });
     const tabs = win.tabs || [];
     const before = tabs.find((t) => t.active);
-    const copy = reuse ? tabs.find((t) => sameUrl(t.url || t.pendingUrl || "", url)) : null;
+    const same = (t) => sameUrl(t.url || t.pendingUrl || "", url);
+    const copy = reuse ? tabs.find((t) => t.id === tabId && same(t)) || tabs.find(same) : null;
+    const beingRead = copy && looking && copy.active && !forceReload;
     let tab;
     let action;
-    if (copy && !(looking && copy.active && !forceReload)) {
+    if (copy && !beingRead) {
       await chrome.tabs.reload(copy.id);
       tab = copy;
       action = "reused";
+    } else if (copy && regroup) {
+      tab = copy;
+      action = "moved";
     } else {
       tab = await chrome.tabs.create({ windowId, url, active: false });
       action = copy ? "added-beside" : "added";
     }
-    const g = group ? await putInGroup(tab.id, windowId, group, color) : null;
+    let g = null;
+    if (groupId !== null) g = await joinGroup(tab.id, groupId).catch(() => null);
+    if (!g && group) g = await putInGroup(tab.id, windowId, group, color); // that group just closed
     if (select) await chrome.tabs.update(tab.id, { active: true });
     const showing = (await chrome.tabs.query({ windowId, active: true }))[0];
     return {
